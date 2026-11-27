@@ -1,0 +1,295 @@
+import AppKit
+import Combine
+import Foundation
+import IOKit.ps
+import WidgetKit
+
+@MainActor
+final class BatteryStore: ObservableObject {
+    /// Full automatic refresh interval (power-source changes are also picked up instantly).
+    static let autoRefreshInterval: TimeInterval = 15 * 60
+
+    @Published private(set) var mac: DeviceBattery?
+    @Published private(set) var macAccessories: [DeviceBattery] = []
+    @Published private(set) var phones: [PhoneSnapshot] = []
+    @Published private(set) var isRefreshing = false
+    @Published private(set) var lastRefresh: Date?
+    @Published private(set) var tailscaleIP: String?
+    @Published private(set) var tailscaleName: String?
+    /// Public HTTPS address when Tailscale Funnel is set up for BatteryBar.
+    @Published private(set) var funnelURL: String?
+
+    /// Set by the app: asks connected phones/tablets to report right now.
+    var requestPhoneReports: (() -> Void)?
+    let awake = AwakeController()
+    private var awakeForward: AnyCancellable?
+    private var powerSources: [DeviceBattery] = []
+    private var otherSources: [DeviceBattery] = []
+    private var timer: Timer?
+    private var powerRunLoopSource: CFRunLoopSource?
+    private var wakeObserver: NSObjectProtocol?
+    private var lowPowerObserver: NSObjectProtocol?
+
+    /// macOS Low Power Mode (the Mac battery card turns yellow while it's on).
+    @Published private(set) var lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @Published private(set) var lowPowerError: String?
+
+    init(phones: [PhoneSnapshot]? = nil) {
+        self.phones = phones ?? PhoneSnapshot.loadAll()
+        awakeForward = awake.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    }
+
+    /// The level the menu bar icon shows: the Mac's own battery, or (on a desktop Mac) the lowest
+    /// device that isn't hidden.
+    var iconPercent: Int? {
+        if let mac { return mac.primaryPercent }
+        let custom = Customization.shared
+        return (macAccessories + phones.flatMap(\.devices))
+            .filter { !custom.isHidden($0.name) }
+            .compactMap(\.primaryPercent).min()
+    }
+
+    func start() {
+        refreshPowerSources()
+        Task { await refresh() }
+
+        let timer = Timer(timeInterval: Self.autoRefreshInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.refresh() }
+        }
+        timer.tolerance = 30
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+
+        // Instant updates whenever macOS reports a power-source change
+        // (Mac plugged/unplugged, a Bluetooth accessory's level changing, devices connecting).
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        if let source = IOPSNotificationCreateRunLoopSource({ context in
+            guard let context else { return }
+            let store = Unmanaged<BatteryStore>.fromOpaque(context).takeUnretainedValue()
+            Task { @MainActor in store.refreshPowerSources() }
+        }, context)?.takeRetainedValue() {
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
+            powerRunLoopSource = source
+        }
+
+        // Headphones connecting show up as a new IOPowerSource (bluetoothd publishes them),
+        // so the power-source notification above already covers them. No Bluetooth APIs are
+        // used anywhere, so macOS never asks for Bluetooth permission.
+
+        lowPowerObserver = NotificationCenter.default.addObserver(
+            forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled }
+        }
+
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                await self?.refresh()
+            }
+        }
+    }
+
+    /// Re-reads every source right now. Used by the refresh button, opening the panel, and the timer.
+    func refresh() async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+
+        requestPhoneReports?()   // phones answer within ~1 s; their cards update on arrival
+        refreshPowerSources()
+
+        let system = await Task.detached(priority: .userInitiated) {
+            SystemBattery.ioRegistryDevices() + SystemBattery.bluetoothProfilerDevices()
+        }.value
+
+        let ip = Tailscale.ipv4()
+        tailscaleIP = ip
+        tailscaleName = ip == nil ? nil : await Task.detached(priority: .utility) { Tailscale.dnsName() }.value
+        funnelURL = ip == nil ? nil : await Task.detached(priority: .utility) { Tailscale.funnelURL() }.value
+        otherSources = system
+
+        powerSources = SystemBattery.powerSourceDevices()
+        compose()
+        awake.refreshState()
+        lastRefresh = Date()
+    }
+
+    /// Turns macOS Low Power Mode on/off. Needs root: silent once the one-time helper is
+    /// set up (… menu), otherwise macOS shows its password / Touch ID prompt.
+    func toggleLowPowerMode() {
+        let target = lowPowerMode ? 0 : 1
+        lowPowerError = nil
+        Task.detached {
+            let ok = PrivilegedHelper.runAsRoot(["/usr/bin/pmset", "-a", "lowpowermode", "\(target)"])
+            await MainActor.run {
+                self.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+                if !ok { self.lowPowerError = "Low Power Mode not changed" }
+            }
+        }
+    }
+
+    /// Cheap: only the IOPowerSources read. Runs on every power notification.
+    func refreshPowerSources() {
+        powerSources = SystemBattery.powerSourceDevices()
+        compose()
+    }
+
+    private func compose() {
+        var merged: [String: DeviceBattery] = [:]
+        var order: [String] = []
+        for device in powerSources + otherSources {
+            let key = device.name.lowercased()
+            if var existing = merged[key] {
+                existing.absorb(device)
+                merged[key] = existing
+            } else {
+                merged[key] = device
+                order.append(key)
+            }
+        }
+        let all = order.compactMap { merged[$0] }
+        let macDevice = all.first { $0.id == "ps:internal" }
+        let accessories = all
+            .filter { $0.id != "ps:internal" }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+
+        if mac != macDevice { mac = macDevice }
+        if macAccessories != accessories { macAccessories = accessories }
+        reloadWidgetIfChanged()
+    }
+
+    private var widgetSignature = ""
+    private var widgetReloadPending = false
+
+    /// Tells the desktop widget to re-read, only when a shown number actually changed, and at
+    /// most once a minute (WidgetKit rations reloads).
+    private func reloadWidgetIfChanged() {
+        let shown = ([mac].compactMap { $0 } + macAccessories + phones.flatMap(\.devices))
+            .map { "\($0.name)\($0.primaryPercent ?? -1)\($0.isCharging)" }
+            .joined(separator: "|") + phones.map { $0.isStale ? "s" : "f" }.joined()
+        guard shown != widgetSignature else { return }
+        widgetSignature = shown
+        guard !widgetReloadPending else { return }
+        widgetReloadPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+            self?.widgetReloadPending = false
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
+    // MARK: - Phones
+
+    /// Called by the local server with a phone's POST body. Returns the Mac's status as the reply.
+    /// `viaTailscale`: the phone reached us over Tailscale, which proves it's one of your
+    /// signed-in devices, so it may be given the Funnel secret.
+    func handleReport(_ body: Data, viaTailscale: Bool = false) -> Data {
+        if let report = try? JSONDecoder().decode(PhoneReport.self, from: body) {
+            apply(report)
+            reloadWidgetIfChanged()
+        }
+        return statusJSON(includeSecret: viaTailscale)
+    }
+
+    func apply(_ report: PhoneReport, at date: Date = Date()) {
+        // Reports come off the network: ignore nonsense instead of showing it.
+        let name = String(report.deviceName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+        guard !report.deviceId.isEmpty, report.deviceId.count <= 64, !name.isEmpty,
+              (0...100).contains(report.battery) else { return }
+        var devices = [DeviceBattery(
+            id: "phone:\(report.deviceId)",
+            name: name,
+            kind: report.kind == "tablet" ? .tablet : .phone,
+            parts: [BatteryPart(label: "", percent: report.battery)],
+            isCharging: report.charging,
+            updatedAt: date,
+            watts: report.charging ? report.watts.flatMap { (0.2..<250).contains($0) ? $0 : nil } : nil
+        )]
+        for accessory in (report.accessories ?? []).prefix(12)
+        where (0...100).contains(accessory.battery) && !accessory.name.isEmpty {
+            let accessoryName = String(accessory.name.prefix(60))
+            devices.append(DeviceBattery(
+                id: "phone:\(report.deviceId):\(accessoryName)",
+                name: accessoryName,
+                kind: DeviceKind.guess(name: accessory.name),
+                parts: [BatteryPart(label: "", percent: accessory.battery)],
+                updatedAt: date
+            ))
+        }
+
+        var updated = phones.filter { $0.deviceId != report.deviceId }
+        updated.append(PhoneSnapshot(deviceId: report.deviceId, deviceName: name, receivedAt: date, devices: devices))
+        // Keep the eight most recently seen: the list can't grow without bound.
+        if updated.count > 8 {
+            updated = Array(updated.sorted { $0.receivedAt > $1.receivedAt }.prefix(8))
+        }
+        updated.sort { $0.deviceName.localizedCaseInsensitiveCompare($1.deviceName) == .orderedAscending }
+        phones = updated
+        PhoneSnapshot.saveAll(updated)
+    }
+
+    func forgetPhones() {
+        phones = []
+        PhoneSnapshot.saveAll([])
+    }
+
+    func statusJSON(includeSecret: Bool = false) -> Data {
+        func wire(_ d: DeviceBattery) -> WireDevice {
+            WireDevice(name: d.name, kind: d.kind.rawValue, percent: d.primaryPercent ?? 0,
+                       charging: d.isCharging, detail: d.partsSummary ?? d.note,
+                       watts: d.isCharging ? d.watts.map { ($0 * 10).rounded() / 10 } : nil)
+        }
+        let devices = ([mac].compactMap { $0 } + macAccessories).map(wire)
+        var status = WireStatus(
+            macName: SystemBattery.macName,
+            updatedAt: Date().timeIntervalSince1970 * 1000,
+            devices: devices,
+            tailscaleIP: tailscaleIP ?? Tailscale.ipv4(),
+            tailscaleName: tailscaleName
+        )
+        // The secret is only handed out over Tailscale, never to whoever shares a Wi‑Fi.
+        if includeSecret, let funnelURL {
+            status.remoteURL = funnelURL
+            status.remoteToken = RemoteToken.value
+        }
+        status.phones = phones.map {
+            WirePhone(deviceId: $0.deviceId, updatedAt: $0.receivedAt.timeIntervalSince1970 * 1000,
+                      devices: $0.devices.map(wire))
+        }
+        let custom = Customization.shared
+        if !custom.names.isEmpty { status.labels = custom.names }
+        if !custom.orders.isEmpty { status.orders = custom.orders }
+        if !custom.hidden.isEmpty { status.hidden = custom.hidden.sorted() }
+        status.android = AndroidRelease.current()
+        return (try? JSONEncoder().encode(status)) ?? Data("{}".utf8)
+    }
+
+    // MARK: - Preview data
+
+    static func sample(lowPower: Bool = false) -> BatteryStore {
+        let now = Date()
+        let store = BatteryStore(phones: [
+            PhoneSnapshot(deviceId: "demo", deviceName: "Pixel 9 Pro", receivedAt: now.addingTimeInterval(-240), devices: [
+                DeviceBattery(id: "p1", name: "Pixel 9 Pro", kind: .phone, parts: [BatteryPart(label: "", percent: 72)], isCharging: true, watts: 18.2),
+                DeviceBattery(id: "p2", name: "Pixel Buds Pro 2", kind: .earbuds, parts: [BatteryPart(label: "", percent: 55)]),
+            ]),
+            PhoneSnapshot(deviceId: "demo-tab", deviceName: "Pixel Tablet", receivedAt: now.addingTimeInterval(-7200), devices: [
+                DeviceBattery(id: "t1", name: "Pixel Tablet", kind: .tablet, parts: [BatteryPart(label: "", percent: 41)]),
+            ]),
+        ])
+        store.mac = DeviceBattery(
+            id: "ps:internal", name: "Sam's MacBook Pro", kind: .mac,
+            parts: [BatteryPart(label: "", percent: 84)], note: "6h 48m remaining"
+        )
+        store.macAccessories = [
+            DeviceBattery(id: "a1", name: "Magic Trackpad", kind: .trackpad, parts: [BatteryPart(label: "", percent: 63)]),
+            DeviceBattery(id: "a2", name: "MX Anywhere 2S", kind: .mouse, parts: [BatteryPart(label: "", percent: 14)]),
+            DeviceBattery(id: "a3", name: "WH-1000XM5", kind: .headphones, parts: [BatteryPart(label: "", percent: 90)]),
+        ]
+        store.lastRefresh = now
+        store.lowPowerMode = lowPower
+        return store
+    }
+}

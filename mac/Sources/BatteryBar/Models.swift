@@ -1,0 +1,213 @@
+import Foundation
+
+enum DeviceKind: String, Codable, Hashable {
+    case mac, phone, tablet, headphones, earbuds, keyboard, mouse, trackpad, watch, speaker, controller, other
+
+    var symbol: String {
+        switch self {
+        case .mac: return "laptopcomputer"
+        case .phone: return "iphone"
+        case .tablet: return "ipad"
+        case .headphones: return "headphones"
+        case .earbuds: return "earbuds"
+        case .keyboard: return "keyboard"
+        case .mouse: return "magicmouse"
+        case .trackpad: return "rectangle.and.hand.point.up.left"
+        case .watch: return "applewatch"
+        case .speaker: return "hifispeaker"
+        case .controller: return "gamecontroller"
+        case .other: return "dot.radiowaves.left.and.right"
+        }
+    }
+
+    /// Best guess from a device name plus an optional hint (Bluetooth minor type, accessory category).
+    static func guess(name: String, hint: String? = nil) -> DeviceKind {
+        let text = (name + " " + (hint ?? "")).lowercased()
+        func has(_ words: String...) -> Bool { words.contains { text.contains($0) } }
+
+        if has("buds", "airpods", "earbud", "galaxy buds", "earfun") { return .earbuds }
+        if has("headphone", "headset", "wh-", "xm4", "xm5", "xm6", "bose", "beats", "qc", "handsfree") { return .headphones }
+        if has("keyboard") { return .keyboard }
+        if has("trackpad") { return .trackpad }
+        if has("mouse", "mx anywhere", "mx master") { return .mouse }
+        if has("watch") { return .watch }
+        if has("controller", "dualsense", "xbox", "gamepad") { return .controller }
+        if has("speaker", "soundlink", "jbl", "homepod") { return .speaker }
+        if has("ipad", "tablet", "tab ") { return .tablet }
+        if has("phone", "pixel", "galaxy", "oneplus") { return .phone }
+        if has("macbook", "imac", "mac ") { return .mac }
+        return .other
+    }
+}
+
+struct BatteryPart: Hashable, Codable {
+    var label: String      // "" for a single battery, otherwise "Left", "Right", "Case"
+    var percent: Int
+}
+
+struct DeviceBattery: Identifiable, Hashable, Codable {
+    var id: String
+    var name: String
+    var kind: DeviceKind
+    var parts: [BatteryPart]
+    var isCharging: Bool = false
+    var isPluggedIn: Bool = false
+    var note: String? = nil
+    var updatedAt: Date = Date()
+    /// Power going into the battery when it was read, in watts (Mac, phones, tablets; nil for
+    /// accessories, and when not charging).
+    var watts: Double? = nil
+
+    /// "18 W" while charging, otherwise nil.
+    var chargingWatts: String? {
+        guard isCharging, let watts, watts > 0 else { return nil }
+        return Self.wattsText(watts)
+    }
+
+    static func wattsText(_ watts: Double) -> String {
+        watts >= 10 ? "\(Int(watts.rounded())) W" : String(format: "%.1f W", watts)
+    }
+
+    /// The number shown big: the single/main battery, or the lower earbud, or the lowest part.
+    var primaryPercent: Int? {
+        if let main = parts.first(where: { $0.label.isEmpty }) { return main.percent }
+        let buds = parts.filter { $0.label == "Left" || $0.label == "Right" }.map(\.percent)
+        return buds.min() ?? parts.map(\.percent).min()
+    }
+
+    var isLow: Bool { (primaryPercent ?? 100) <= 20 && !isCharging }
+
+    var partsSummary: String? {
+        guard parts.count > 1 else { return nil }
+        return parts.map { part in
+            let short = part.label == "Left" ? "L" : part.label == "Right" ? "R" : part.label
+            return short.isEmpty ? "\(part.percent)%" : "\(short) \(part.percent)%"
+        }.joined(separator: "  ·  ")
+    }
+
+    /// Merges another reading of the same device (from a different source).
+    mutating func absorb(_ other: DeviceBattery) {
+        for part in other.parts where !parts.contains(where: { $0.label == part.label }) {
+            parts.append(part)
+        }
+        isCharging = isCharging || other.isCharging
+        isPluggedIn = isPluggedIn || other.isPluggedIn
+        if kind == .other { kind = other.kind }
+        if note == nil { note = other.note }
+    }
+}
+
+// MARK: - Phone reports
+
+/// What the Android app POSTs to the Mac.
+struct PhoneReport: Codable {
+    struct Accessory: Codable {
+        let name: String
+        let battery: Int
+    }
+
+    let deviceId: String
+    let deviceName: String
+    /// "phone" or "tablet" (older app versions don't send it).
+    let kind: String?
+    let battery: Int
+    let charging: Bool
+    /// Power going into its battery while charging (Batty 1.3.2 and later).
+    let watts: Double?
+    let accessories: [Accessory]?
+}
+
+/// The last report received from one phone, persisted across launches.
+struct PhoneSnapshot: Identifiable, Codable, Hashable {
+    let deviceId: String
+    var deviceName: String
+    var receivedAt: Date
+    var devices: [DeviceBattery]
+
+    var id: String { deviceId }
+
+    var isTablet: Bool { devices.first?.kind == .tablet }
+
+    /// Reports normally arrive every ~15 minutes; past this it is shown as stale.
+    var isStale: Bool { Date().timeIntervalSince(receivedAt) > 40 * 60 }
+
+    private static let storageKey = "phones.v1"
+
+    static func loadAll() -> [PhoneSnapshot] {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let phones = try? JSONDecoder().decode([PhoneSnapshot].self, from: data) else { return [] }
+        return phones
+    }
+
+    static func saveAll(_ phones: [PhoneSnapshot]) {
+        if let data = try? JSONEncoder().encode(phones) {
+            UserDefaults.standard.set(data, forKey: storageKey)
+        }
+    }
+}
+
+/// An Android build on offer: phones with a lower versionCode download /apk, check its size and
+/// SHA-256, and install it.
+struct WireAndroid: Codable {
+    let versionCode: Int
+    let versionName: String
+    let sha256: String
+    let size: Int
+}
+
+/// What the Mac sends back to the phone, so the phone can show the Mac's batteries too.
+struct WireDevice: Codable {
+    let name: String
+    let kind: String
+    let percent: Int
+    let charging: Bool
+    let detail: String?
+    /// Watts going into its battery, while charging.
+    var watts: Double? = nil
+}
+
+struct WireStatus: Codable {
+    let macName: String
+    let updatedAt: Double
+    let devices: [WireDevice]
+    /// Where phones can reach this Mac off the home Wi‑Fi (nil when Tailscale is off).
+    let tailscaleIP: String?
+    let tailscaleName: String?
+    /// Internet route through Tailscale Funnel (works with Tailscale off on the phone), and its secret.
+    var remoteURL: String? = nil
+    var remoteToken: String? = nil
+    /// Every phone/tablet's last report, so each one can show the others (widget, app).
+    var phones: [WirePhone] = []
+    /// Names and order picked in the panel, for the desktop widget. Phones keep their own.
+    var labels: [String: String]? = nil
+    var orders: [String: [String]]? = nil
+    /// Keys the panel hides (the desktop widget leaves them out too).
+    var hidden: [String]? = nil
+    /// The newest Android build this Mac offers (GET /apk), so phones can update themselves.
+    var android: WireAndroid? = nil
+}
+
+struct WirePhone: Codable {
+    let deviceId: String
+    let updatedAt: Double
+    let devices: [WireDevice]
+}
+
+enum TimeText {
+    static func ago(_ date: Date, now: Date = Date()) -> String {
+        let seconds = Int(now.timeIntervalSince(date))
+        if seconds < 60 { return "just now" }
+        if seconds < 3600 { return "\(seconds / 60)m ago" }
+        if seconds < 86_400 { return "\(seconds / 3600)h ago" }
+        return "\(seconds / 86_400)d ago"
+    }
+
+    static func clock(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .shortened)
+    }
+
+    static func duration(minutes: Int) -> String {
+        let h = minutes / 60, m = minutes % 60
+        return h > 0 ? "\(h)h \(m)m" : "\(m)m"
+    }
+}

@@ -1,0 +1,25 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'io.github.yzyfw6m92g_a11y.batty'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'io.github.yzyfw6m92g_a11y.batty'
+        minSdk 31
+        targetSdk 36
+        versionCode 7
+        versionName '1.4.0'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.work:work-runtime:2.9.1'
+}

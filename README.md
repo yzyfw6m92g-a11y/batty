@@ -1,0 +1,99 @@
+# Batty
+
+Every battery you own, at a glance: your computer, the Bluetooth things connected to it, and
+your Android phone and tablet with their earbuds and watches. Batty sits in the Mac menu bar or
+the Windows system tray, and puts the same list on your Android home screen.
+
+<p>
+  <img src="docs/mac-panel.png" width="300" alt="Batty on a Mac: the Mac's battery, Stay Awake, Bluetooth devices, a phone and a tablet">
+  &nbsp;&nbsp;
+  <img src="docs/windows-panel.png" width="300" alt="Batty on Windows: the same panel above the system tray">
+</p>
+
+- **One list for everything.** The computer's battery with how fast it's charging, Bluetooth
+  accessories (headphones, mice, keyboards, trackpads), and every phone and tablet running Batty,
+  plus whatever is connected to those.
+- **Charging speed.** Each device shows the watts going into its battery while it charges
+  ("Charging · 18 W"), visible from all the others.
+- **Yours to arrange.** Rename batteries, drag them into your order, hide the ones you don't care
+  about, and fold the Bluetooth section away.
+- **Stay Awake.** Keep the computer from sleeping for 15 minutes, an hour, six hours, or until the
+  battery runs low. On a Mac it keeps running with the lid closed.
+- **Android widget.** The list on your home screen, in any size, with the same names and order.
+- **Private.** Devices talk directly to your computer over your home Wi‑Fi, or over
+  [Tailscale](https://tailscale.com) when you're out. No account, no cloud, no analytics.
+
+## Download
+
+Get the files from the [latest release](https://github.com/yzyfw6m92g-a11y/batty/releases/latest).
+
+| | File | Needs |
+|---|---|---|
+| **Mac** | `Batty.dmg` | macOS 14 or later, Apple silicon or Intel |
+| **Windows** | `Batty-windows-x64.exe` (most PCs) or `Batty-windows-arm64.exe` (Snapdragon / ARM PCs) | Windows 10 (1809) or Windows 11 |
+| **Android** | `Batty-android.apk` | Android 12 or later |
+
+Batty isn't signed by Apple or Microsoft, so each one asks once before it opens.
+
+### Mac
+
+1. Open `Batty.dmg` and drag **Batty** into **Applications**.
+2. Open Batty. macOS says it can't check it: open **System Settings → Privacy & Security**,
+   scroll down, and click **Open Anyway** next to Batty.
+3. Batty appears in the menu bar and opens at login from then on. To add the desktop widget,
+   right-click the desktop → **Edit Widgets** → Batty.
+
+Low Power Mode and Stay Awake ask for your password once, the first time you use them.
+
+### Windows
+
+1. Run the `.exe`. If Windows shows **"Windows protected your PC"**, click **More info → Run anyway**.
+2. Batty installs itself for your account (no admin rights needed), adds itself to the Start menu,
+   starts with Windows, and opens above the tray.
+3. When Windows Firewall asks, allow Batty on **private networks**. That's how your phone reaches it.
+
+Click the battery in the tray for the panel, right-click it for the menu. To remove Batty, use
+**Settings → Apps → Installed apps → Batty → Uninstall**. Running a newer `.exe` updates it in place.
+Batty uses the WebView2 runtime that comes with Windows 11 (and almost every Windows 10 PC).
+
+### Android
+
+1. Open `Batty-android.apk` on your phone or tablet and allow your browser or Files app to install it.
+2. Open Batty, allow nearby devices (for Bluetooth batteries) and background running (so it can
+   keep your computer up to date while the screen is off).
+3. On the same Wi‑Fi as your computer it finds it by itself. Long-press your home screen →
+   **Widgets** → Batty to add the widget.
+
+**Away from home:** install [Tailscale](https://tailscale.com) on the computer and the phone.
+Batty learns the computer's Tailscale address while you're home and uses it when you're out.
+
+## How it works
+
+The Mac and Windows apps run a small server on port 47821 and announce it on the local network
+(`_batterybar._tcp`). Phones and tablets send their battery levels to it every 15 minutes, and
+whenever something changes or you open a panel, and get every other device's levels back.
+It only answers home-network and Tailscale addresses, never the open internet.
+
+| Folder | What | Built with |
+|---|---|---|
+| [`mac/`](mac) | Menu bar app and desktop widget | Swift, SwiftUI, WidgetKit |
+| [`windows/`](windows) | System tray app | Go, WebView2 |
+| [`android/`](android) | App and home-screen widget | Java |
+
+## Building from source
+
+**Mac** (Xcode command line tools): `cd mac && ./build.sh --install` builds and installs
+`Batty.app`; `./build.sh --dmg` makes the universal disk image.
+
+**Windows** (Go 1.27, from any OS): `cd windows && VERSION=1.4.0 ./build.sh` writes both `.exe`s to
+`windows/dist`. `go test ./...` runs the shared tests, and `go run . -preview` serves the panel with
+sample data at http://127.0.0.1:47830 to work on it without Windows.
+
+**Android** (JDK 21, Android SDK): `cd android && ./gradlew assembleDebug`.
+
+Pushing a version tag (`v1.4.0`) builds the Mac disk image and the Windows programs on GitHub,
+tests the Windows build end to end, and publishes them on a release.
+
+## License
+
+[MIT](LICENSE)

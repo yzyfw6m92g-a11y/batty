@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Batty</title>
+<style>
+  :root {
+    --bg: #0A0A0B; --card: #151516; --card-hover: #1B1B1D; --border: rgba(255,255,255,.06);
+    --glyph: #222224; --track: rgba(255,255,255,.09);
+    --text: #F4F4F0; --text2: #8E8E93; --text3: #58585C;
+    --low: #FF453A; --charging: #32D74B; --stale: #FFD60A;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { background: var(--bg); color: var(--text); overflow: hidden; }
+  body { font: 13px/1.3 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; user-select: none; -webkit-user-select: none; cursor: default; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  #panel { width: 340px; }
+
+  header { display: flex; align-items: center; gap: 8px; padding: 14px 16px 12px; }
+  header h1 { font-size: 15px; font-weight: 600; flex: 1; }
+  .pill { height: 26px; padding: 0 11px; border-radius: 13px; background: var(--card); color: var(--text2); font-size: 11.5px; font-weight: 600; }
+  .pill.on { background: var(--text); color: var(--bg); }
+  .round { width: 26px; height: 26px; border-radius: 13px; background: var(--card); color: var(--text2); display: grid; place-items: center; }
+  .round:hover, .pill:hover:not(.on) { background: var(--card-hover); }
+  .round svg { width: 13px; height: 13px; }
+  .spin svg { animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .body { padding: 0 12px; display: flex; flex-direction: column; gap: 18px; }
+  .hint { font-size: 11px; color: var(--text2); padding: 0 4px; margin-bottom: -6px; }
+
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; }
+  .hero { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .hero .top { display: flex; align-items: flex-start; gap: 8px; }
+  .hero .top > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+  .note { font-size: 11px; color: var(--text2); }
+  .saver { font-size: 10.5px; font-weight: 600; padding: 4px 8px; border-radius: 10px; background: var(--stale); color: var(--bg); white-space: nowrap; }
+  .big { display: flex; align-items: baseline; gap: 2px; margin-top: -4px; }
+  .big .n { font-size: 58px; font-weight: 600; letter-spacing: -1px; font-variant-numeric: tabular-nums; }
+  .big .p { font-size: 24px; font-weight: 600; color: var(--text2); }
+  .big .fill { flex: 1; }
+  .big .w { font-size: 15px; font-weight: 600; color: var(--charging); font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 3px; }
+  .big .w svg { width: 14px; height: 14px; }
+  .bar { height: 3px; border-radius: 2px; background: var(--track); overflow: hidden; }
+  .hero .bar { height: 5px; border-radius: 3px; }
+  .bar i { display: block; height: 100%; border-radius: inherit; background: var(--text); }
+  .bar i.charging { background: var(--charging); } .bar i.low { background: var(--low); } .bar i.stale { background: var(--text3); }
+  .n.low { color: var(--low); } .n.stale { color: var(--text2); }
+
+  .awake { padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+  .awake.on { border-color: rgba(244,244,240,.25); }
+  .awake .top { display: flex; align-items: center; gap: 12px; }
+  .awake .top > .text { flex: 1; min-width: 0; }
+  .awake .title { font-weight: 500; }
+  .awake .left { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .modes { display: flex; gap: 6px; }
+  .modes button { flex: 1; padding: 7px 0; border-radius: 8px; background: var(--glyph); font-size: 12px; font-weight: 600; }
+  .modes button.on { background: var(--text); color: var(--bg); }
+
+  .glyph { width: 34px; height: 34px; border-radius: 17px; background: var(--glyph); display: grid; place-items: center; flex: none; }
+  .glyph svg { width: 16px; height: 16px; }
+  .glyph.on { background: var(--text); color: var(--bg); }
+  button.glyph:hover { background: #2c2c2f; }
+
+  .section { display: flex; flex-direction: column; gap: 8px; }
+  .stitle { display: flex; align-items: center; gap: 4px; padding: 0 4px; font-size: 10.5px; font-weight: 600; color: var(--text3); }
+  .stitle .t { letter-spacing: .8px; text-transform: uppercase; }
+  .stitle .caret svg { width: 9px; height: 9px; }
+  .stitle .sp { flex: 1; }
+  .stitle .tr { font-weight: 500; } .stitle .tr.stale { color: var(--stale); } .stitle .lowtxt { color: var(--low); }
+  .stitle.fold { cursor: pointer; }
+  .arrow { width: 20px; height: 18px; border-radius: 5px; background: var(--glyph); color: var(--text2); display: grid; place-items: center; }
+  .arrow:disabled { opacity: .35; cursor: default; }
+  .arrow svg { width: 9px; height: 9px; }
+  .rows { display: flex; flex-direction: column; gap: 8px; }
+
+  .row { padding: 12px; display: flex; flex-direction: column; gap: 11px; }
+  .row .line { display: flex; align-items: center; gap: 12px; }
+  .row .names { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
+  .row .sub { font-size: 11px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .row .sub.charging { color: var(--charging); }
+  .row .num { display: flex; align-items: baseline; gap: 1px; }
+  .row .num .n { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .row .num .p { font-size: 13px; font-weight: 600; color: var(--text2); }
+  .row.hidden .dim { opacity: .4; }
+  .row.dragging { opacity: .35; }
+  .handle { width: 22px; height: 30px; display: grid; place-items: center; color: var(--text2); cursor: grab; }
+  .handle svg { width: 13px; height: 13px; }
+  .row[draggable="true"] { cursor: grab; }
+
+  .name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .editing .name { padding: 3px 6px; border: 1px dashed rgba(255,255,255,.12); border-radius: 6px; cursor: text; }
+  .editing .name:hover { border-color: rgba(255,255,255,.3); }
+  input.rename { font: inherit; font-weight: 500; color: var(--text); background: var(--glyph); border: 1px solid rgba(244,244,240,.25); border-radius: 6px; padding: 3px 6px; outline: none; width: 100%; }
+  .hero .name { font-size: 13px; }
+
+  .more { font-size: 11.5px; font-weight: 500; color: var(--text3); text-align: center; margin-top: -6px; }
+  .more:hover { color: var(--text2); }
+  .hintcard { padding: 12px; display: flex; align-items: center; gap: 12px; border: 1px solid var(--border); border-radius: 12px; }
+  .hintcard .glyph { background: none; border: 1px dashed var(--text3); color: var(--text2); }
+  .hintcard .t { font-weight: 500; color: var(--text2); } .hintcard .s { font-size: 11px; color: var(--text3); }
+
+  footer { display: flex; justify-content: space-between; padding: 12px 16px; font-size: 10.5px; font-weight: 500; color: var(--text3); }
+
+  #menu { position: absolute; right: 12px; top: 44px; z-index: 5; min-width: 230px; padding: 5px; border-radius: 10px;
+          background: #1F1F21; border: 1px solid rgba(255,255,255,.1); box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+  #menu button, #menu .item { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 7px 9px; border-radius: 6px; font-size: 12.5px; }
+  #menu button:hover { background: rgba(255,255,255,.08); }
+  #menu .check { width: 12px; color: var(--text); }
+  #menu .muted { color: var(--text3); font-size: 11.5px; }
+  #menu hr { border: 0; border-top: 1px solid rgba(255,255,255,.08); margin: 4px 2px; }
+</style>
+</head>
+<body>
+<div id="panel"></div>
+<script>
+"use strict";
+// ---- Bridge to the app: a WebView2 binding in Batty.exe, plain HTTP in the preview.
+const call = (action, payload = {}) => (window.battyCall
+  ? window.battyCall(action, JSON.stringify(payload))
+  : fetch("/api", { method: "POST", body: JSON.stringify({ action, payload }) }).then(r => r.text())
+).then(t => { try { return JSON.parse(t); } catch { return t; } });
+
+// ---- Icons (16 px, stroked)
+const I = {
+  phone: '<rect x="5" y="1.5" width="6" height="13" rx="1.5"/><path d="M7.3 12.5h1.4"/>',
+  tablet: '<rect x="1.5" y="3" width="13" height="10" rx="1.5"/><path d="M12.5 8h.01"/>',
+  pc: '<rect x="2.5" y="3" width="11" height="7.5" rx="1"/><path d="M1 13h14"/>',
+  mac: '<rect x="2.5" y="3" width="11" height="7.5" rx="1"/><path d="M1 13h14"/>',
+  headphones: '<path d="M2.5 11V8a5.5 5.5 0 0 1 11 0v3"/><rect x="1.5" y="9.5" width="3" height="4.5" rx="1"/><rect x="11.5" y="9.5" width="3" height="4.5" rx="1"/>',
+  earbuds: '<rect x="2" y="2.5" width="4" height="6.5" rx="2"/><path d="M4.6 9v4.5"/><rect x="10" y="2.5" width="4" height="6.5" rx="2"/><path d="M11.4 9v4.5"/>',
+  mouse: '<rect x="4" y="1.5" width="8" height="13" rx="4"/><path d="M8 4v3"/>',
+  keyboard: '<rect x="1" y="4" width="14" height="8" rx="1.5"/><path d="M4 7h.01M6.5 7h.01M9 7h.01M11.5 7h.01M5 9.5h6"/>',
+  trackpad: '<rect x="1.5" y="3" width="13" height="10" rx="1.5"/><path d="M1.5 10.5h13"/>',
+  watch: '<rect x="4" y="4" width="8" height="8" rx="2"/><path d="M5.5 4V1.5h5V4M5.5 12v2.5h5V12"/>',
+  controller: '<path d="M4.5 4.5h7a3.5 3.5 0 0 1 3.4 4.4l-.6 2.4a1.8 1.8 0 0 1-3 .8L9.8 10.6H6.2l-1.5 1.5a1.8 1.8 0 0 1-3-.8l-.6-2.4a3.5 3.5 0 0 1 3.4-4.4Z"/><path d="M4.5 7v2M3.5 8h2M11 7.5h.01M12 8.5h.01"/>',
+  speaker: '<rect x="3.5" y="1.5" width="9" height="13" rx="1.5"/><circle cx="8" cy="9.5" r="2.5"/><path d="M8 4.5h.01"/>',
+  pen: '<path d="M11.5 1.5 14.5 4.5 5 14H2v-3Z"/>',
+  other: '<path d="m4.5 5 7 6-3.5 3V2l3.5 3-7 6"/>',
+  eye: '<path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5Z"/><circle cx="8" cy="8" r="2"/>',
+  eyeOff: '<path d="M6.2 3.3A7 7 0 0 1 8 3c4.5 0 7 5 7 5a12 12 0 0 1-1.6 2.3M9.9 9.9A2.5 2.5 0 0 1 6.1 6.1M11.9 11.9A7 7 0 0 1 8 13c-4.5 0-7-5-7-5a12 12 0 0 1 3.1-3.9M1 1l14 14"/>',
+  refresh: '<path d="M13.5 8A5.5 5.5 0 1 1 11.9 4.1"/><path d="M14 1.5v3.5h-3.5"/>',
+  more: '<circle cx="3" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="13" cy="8" r="1.2" fill="currentColor"/>',
+  bolt: '<path d="M9 1 3 9h4.5L7 15l6-8H8.5Z" fill="currentColor" stroke="none"/>',
+  cup: '<path d="M2.5 5.5h9v3.5a4 4 0 0 1-4 4h-1a4 4 0 0 1-4-4Z"/><path d="M11.5 6.5h1a2 2 0 0 1 0 4h-1.2M5 1.5v2M8 1.5v2"/>',
+  down: '<path d="m3 6 5 5 5-5"/>', right: '<path d="m6 3 5 5-5 5"/>', up: '<path d="m3 10 5-5 5 5"/>',
+  grip: '<path d="M2 4.5h12M2 8h12M2 11.5h12"/>',
+};
+const svg = (name, extra = "") => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" ${extra}>${I[name] || I.other}</svg>`;
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// ---- State
+let S = null;               // from the app
+let editing = false;
+let renaming = null;        // key of the name being typed
+let menuOpen = false;
+let dragging = null;        // {list, key}
+
+// Updates wait while a name is being typed or a row dragged, so neither is interrupted.
+window.render = state => {
+  S = typeof state === "string" ? JSON.parse(state) : state;
+  if (!renaming && !dragging) draw();
+};
+
+function ago(ms) {
+  const m = Math.max(0, Math.round((Date.now() - ms) / 60000));
+  if (m < 1) return "just now";
+  if (m < 60) return m + "m ago";
+  const h = Math.round(m / 60);
+  return h < 24 ? h + "h ago" : Math.round(h / 24) + "d ago";
+}
+const clock = ms => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+function nameHTML(d) {
+  if (renaming === d.key) return `<input class="rename" data-reported="${esc(d.reported)}" value="${esc(d.name)}" spellcheck="false">`;
+  return `<span class="name" data-reported="${esc(d.reported)}" title="${editing ? "Click to rename" : ""}">${esc(d.name)}</span>`;
+}
+
+function barHTML(percent, cls) { return `<div class="bar"><i class="${cls}" style="width:${Math.max(2, Math.min(100, percent))}%"></i></div>`; }
+
+function rowHTML(d, list, stale) {
+  const cls = d.charging && !stale ? "charging" : stale ? "stale" : d.low ? "low" : "";
+  let sub = "";
+  if (editing && d.hidden) sub = `<span class="sub">Hidden</span>`;
+  else if (d.charging) sub = `<span class="sub ${stale ? "" : "charging"}">Charging${d.watts ? " · " + esc(d.watts) : ""}</span>`;
+  const lead = editing
+    ? `<button class="glyph eye" data-reported="${esc(d.reported)}" data-hidden="${d.hidden}" title="${d.hidden ? "Show" : "Hide"} ${esc(d.name)}">${svg(d.hidden ? "eyeOff" : "eye")}</button>`
+    : `<div class="glyph">${svg(d.kind)}</div>`;
+  return `<div class="card row ${d.hidden ? "hidden" : ""}" data-list="${esc(list)}" data-key="${esc(d.key)}" ${editing ? 'draggable="true"' : ""}>
+    <div class="line">${lead}
+      <div class="names dim">${nameHTML(d)}${sub}</div>
+      <div class="num dim"><span class="n ${stale ? "stale" : d.low ? "low" : ""}">${d.percent}</span><span class="p">%</span></div>
+      ${editing ? `<div class="handle" title="Drag to move">${svg("grip")}</div>` : ""}
+    </div>
+    <div class="dim">${barHTML(d.percent, cls)}</div>
+  </div>`;
+}
+
+function draw() {
+  if (!S) return;
+  const root = document.getElementById("panel");
+  const focusedRename = document.activeElement && document.activeElement.classList.contains("rename");
+  const shown = list => list.filter(d => editing || !d.hidden);
+  const c = S.computer;
+  let hiddenCount = S.bluetooth.filter(d => d.hidden).length;
+  S.sections.forEach(s => hiddenCount += s.devices.filter(d => d.hidden).length);
+
+  let h = `<header><h1>Batteries:</h1>
+    <button class="pill ${editing ? "on" : ""}" id="edit" title="${editing ? "Finish editing" : "Rename, reorder or hide batteries"}">${editing ? "Done" : "Edit"}</button>
+    <button class="round ${S.refreshing ? "spin" : ""}" id="refresh" title="Refresh now">${svg("refresh")}</button>
+    <button class="round" id="moreBtn" title="Options">${svg("more")}</button></header>`;
+  if (menuOpen) h += menuHTML();
+  h += `<div class="body ${editing ? "editing" : ""}">`;
+  if (editing) h += `<p class="hint">Drag a battery to move it. Click a name to rename it, or the eye to hide it.</p>`;
+
+  // This PC
+  h += `<div class="card hero"><div class="top"><div>${nameHTML(c)}<span class="note">${esc(c.note)}</span></div>
+        ${c.energySaver ? '<span class="saver">Energy saver</span>' : ""}</div>`;
+  if (c.hasBattery) {
+    const cls = c.charging ? "charging" : c.low ? "low" : "";
+    h += `<div class="big"><span class="n ${c.low ? "low" : ""}">${c.percent}</span><span class="p">%</span><span class="fill"></span>
+          ${c.watts ? `<span class="w">${esc(c.watts)}${svg("bolt")}</span>` : c.charging ? `<span class="w">${svg("bolt")}</span>` : ""}</div>
+          ${barHTML(c.percent, cls).replace('class="bar"', 'class="bar" style="height:5px"')}`;
+  }
+  h += `</div>`;
+
+  // Stay Awake
+  if (!editing) {
+    const a = S.awake;
+    const modes = [["15m", "15m"], ["1h", "1h"], ["6h", "6h"], ["battery", "Battery"]];
+    h += `<div class="card awake ${a.on ? "on" : ""}"><div class="top"><div class="glyph ${a.on ? "on" : ""}">${svg("cup")}</div>
+          <div class="text"><div class="title">Stay Awake</div><div class="note">${a.on ? "On · this PC won't go to sleep" : "Keeps this PC from going to sleep"}</div></div>
+          ${a.on ? `<span class="left" id="left">${awakeLeft(a)}</span>` : ""}</div>
+          <div class="modes">${modes.map(([m, t]) => `<button data-mode="${m}" class="${a.on && a.mode === m ? "on" : ""}">${t}</button>`).join("")}</div></div>`;
+  }
+
+  // Bluetooth
+  const bt = shown(S.bluetooth);
+  if (bt.length) {
+    const collapsed = S.bluetoothCollapsed && !editing;
+    const low = bt.filter(d => d.low).length;
+    const summary = `${bt.length} ${bt.length === 1 ? "device" : "devices"}${low ? ` · <span class="lowtxt">${low} low</span>` : ""}`;
+    h += `<div class="section"><div class="stitle ${editing ? "" : "fold"}" id="btTitle"><span class="t">Bluetooth</span>
+          ${editing ? "" : `<span class="caret">${svg(collapsed ? "right" : "down")}</span>`}<span class="sp"></span>
+          ${collapsed ? `<span class="tr">${summary}</span>` : ""}</div>`;
+    if (!collapsed) h += `<div class="rows">${bt.map(d => rowHTML(d, "bluetooth", false)).join("")}</div>`;
+    h += `</div>`;
+  }
+
+  // Phones and tablets
+  const sections = S.sections.filter(s => shown(s.devices).length);
+  sections.forEach((s, i) => {
+    const tr = s.stale ? `Last seen ${ago(s.receivedAt)}` : ago(s.receivedAt);
+    h += `<div class="section"><div class="stitle"><span class="t">${esc(s.title)}</span><span class="sp"></span>
+      ${editing ? `<button class="arrow" data-move="${esc(s.id)}" data-by="-1" ${i === 0 ? "disabled" : ""} title="Move ${esc(s.title)} up">${svg("up")}</button>
+                   <button class="arrow" data-move="${esc(s.id)}" data-by="1" ${i === sections.length - 1 ? "disabled" : ""} title="Move ${esc(s.title)} down">${svg("down")}</button>`
+                : `<span class="tr ${s.stale ? "stale" : ""}">${tr}</span>`}</div>
+      <div class="rows">${shown(s.devices).map(d => rowHTML(d, s.list, s.stale)).join("")}</div></div>`;
+  });
+
+  if (!S.sections.length && !editing) {
+    h += `<div class="hintcard"><div class="glyph">${svg("phone")}</div><div><div class="t">Add your phone</div>
+          <div class="s">Open Batty on Android · same Wi‑Fi or Tailscale</div></div></div>`;
+  }
+  if (!editing && hiddenCount) h += `<button class="more" id="showHidden">${hiddenCount} hidden &nbsp;·&nbsp; Show</button>`;
+  h += `</div><footer><span>${S.refreshing || !S.lastRefresh ? "Checking…" : "Updated " + clock(S.lastRefresh)}</span><span>Auto every 15 min</span></footer>`;
+
+  root.innerHTML = h;
+  const input = root.querySelector("input.rename");
+  if (input && !focusedRename) { input.focus(); input.select(); }
+  report();
+}
+
+function menuHTML() {
+  const ip = S.tailscaleIP;
+  return `<div id="menu">
+    <button data-menu="autostart"><span class="check">${S.autostart ? "✓" : ""}</span>Start with Windows</button>
+    <hr>
+    ${ip ? `<button data-menu="copy"><span class="check"></span>Copy Tailscale address <span class="muted">${esc(ip)}</span></button>`
+         : `<div class="item muted"><span class="check"></span>Tailscale is off · phones sync on the same Wi‑Fi</div>`}
+    ${S.sections.length ? `<button data-menu="forget"><span class="check"></span>Forget phones</button>` : ""}
+    <hr>
+    <div class="item muted"><span class="check"></span>Batty ${esc(S.version)}</div>
+    <button data-menu="quit"><span class="check"></span>Quit Batty</button>
+  </div>`;
+}
+
+function awakeLeft(a) {
+  if (!a.endsAt) return "until 3%";
+  const s = Math.max(0, Math.round((a.endsAt - Date.now()) / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+  const p = n => String(n).padStart(2, "0");
+  return h ? `${h}:${p(m)}:${p(sec)}` : `${m}:${p(sec)}`;
+}
+
+let lastHeight = 0;
+function report() {
+  const height = Math.ceil(document.getElementById("panel").getBoundingClientRect().height);
+  if (height !== lastHeight) { lastHeight = height; call("resize", { height }); }
+}
+
+// ---- Events
+document.addEventListener("click", e => {
+  const t = e.target.closest("button, .name, #btTitle");
+  if (menuOpen && !e.target.closest("#menu") && !e.target.closest("#moreBtn")) { menuOpen = false; draw(); if (!t) return; }
+  if (!t) return;
+  if (t.id === "edit") { editing = !editing; renaming = null; menuOpen = false; draw(); }
+  else if (t.id === "refresh") { call("refresh"); }
+  else if (t.id === "moreBtn") { menuOpen = !menuOpen; draw(); }
+  else if (t.id === "showHidden") { editing = true; draw(); }
+  else if (t.id === "btTitle" && !editing) { call("collapse", { collapsed: !S.bluetoothCollapsed }); }
+  else if (t.dataset.mode) { call("awake", { mode: t.dataset.mode }); }
+  else if (t.dataset.menu) { menuOpen = false; draw(); call("menu", { item: t.dataset.menu }); }
+  else if (t.classList.contains("eye")) { call("hide", { reported: t.dataset.reported, hidden: t.dataset.hidden !== "true" }); }
+  else if (t.dataset.move) { moveSection(t.dataset.move, Number(t.dataset.by)); }
+  else if (t.classList.contains("name") && editing) { renaming = keyOf(t.dataset.reported); draw(); }
+});
+
+const keyOf = s => s.trim().toLowerCase();
+
+function commitRename(input, save) {
+  const reported = input.dataset.reported;
+  renaming = null;
+  if (save) call("rename", { reported, name: input.value });
+  draw();
+}
+document.addEventListener("keydown", e => {
+  const input = e.target.closest && e.target.closest("input.rename");
+  if (input && e.key === "Enter") { e.preventDefault(); commitRename(input, true); return; }
+  if (e.key !== "Escape") return;
+  e.preventDefault();
+  if (input) commitRename(input, false);
+  else if (menuOpen) { menuOpen = false; draw(); }
+  else if (editing) { editing = false; draw(); }
+  else call("close");
+});
+document.addEventListener("focusout", e => {
+  if (e.target.classList && e.target.classList.contains("rename") && renaming) commitRename(e.target, true);
+});
+
+function moveSection(id, by) {
+  const ids = S.sections.map(s => s.id);
+  const i = ids.indexOf(id), j = i + by;
+  if (i < 0 || j < 0 || j >= ids.length) return;
+  [ids[i], ids[j]] = [ids[j], ids[i]];
+  call("order", { list: "phones", keys: ids });
+}
+
+// Drag a row onto another of the same list: the list opens a gap as it passes.
+document.addEventListener("dragstart", e => {
+  const row = e.target.closest(".row");
+  if (!row || !editing) return;
+  dragging = { list: row.dataset.list, key: row.dataset.key };
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", row.dataset.key);
+  requestAnimationFrame(() => row.classList.add("dragging"));
+});
+document.addEventListener("dragover", e => {
+  const row = e.target.closest(".row");
+  if (!dragging || !row || row.dataset.list !== dragging.list) return;
+  e.preventDefault();
+  const moving = document.querySelector(`.row.dragging`);
+  if (!moving || moving === row) return;
+  const box = row.getBoundingClientRect();
+  row.parentNode.insertBefore(moving, e.clientY < box.top + box.height / 2 ? row : row.nextSibling);
+});
+document.addEventListener("drop", e => { if (dragging) e.preventDefault(); });
+document.addEventListener("dragend", () => {
+  if (!dragging) return;
+  const list = dragging.list;
+  const keys = [...document.querySelectorAll(`.row[data-list="${CSS.escape(list)}"]`)].map(r => r.dataset.key);
+  dragging = null;
+  call("order", { list, keys });
+  draw();
+});
+
+// Closing the panel ends editing, like on the Mac.
+window.onPanelClosed = () => { editing = false; renaming = null; menuOpen = false; dragging = null; draw(); };
+
+// Countdown and "4m ago" stay current.
+setInterval(() => { const el = document.getElementById("left"); if (el && S) el.textContent = awakeLeft(S.awake); }, 1000);
+setInterval(() => { if (!renaming && !dragging) draw(); }, 30000);
+
+// Preview in a browser: no binding, so ask for the state over HTTP.
+if (!window.battyCall) { const poll = () => call("state").then(window.render); poll(); setInterval(poll, 2000); }
+else call("state").then(window.render);
+</script>
+</body>
+</html>

@@ -1,0 +1,143 @@
+import AppKit
+import ServiceManagement
+import SwiftUI
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let store = BatteryStore()
+    private let server = PhoneServer()
+    /// Behind Tailscale Funnel: lets phones report from anywhere, even with their VPN off.
+    private let remoteServer = PhoneServer(remoteToken: RemoteToken.value)
+    private var status: StatusController?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        enableLoginItemOnFirstInstall()
+
+        // Phone server first: syncing must never wait on anything else .
+        let store = self.store
+        let server = self.server
+        server.onReport = { body, viaTailscale in MainActor.assumeIsolated { store.handleReport(body, viaTailscale: viaTailscale) } }
+        server.onStatus = { MainActor.assumeIsolated { store.statusJSON() } }
+        server.onRefresh = { Task { @MainActor in await store.refresh() } }
+        server.onAPK = { MainActor.assumeIsolated { AndroidRelease.apk() } }
+        let remote = self.remoteServer
+        remote.onReport = server.onReport
+        remote.onAPK = server.onAPK
+        store.requestPhoneReports = { server.wakePhones(); remote.wakePhones() }
+        server.start()
+        remote.start()
+
+        status = StatusController(store: store)
+        store.start()
+    }
+
+    private func enableLoginItemOnFirstInstall() {
+        let key = "didEnableLoginItem"
+        guard Bundle.main.bundlePath.hasPrefix("/Applications/"),
+              !UserDefaults.standard.bool(forKey: key) else { return }
+        if (try? SMAppService.mainApp.register()) != nil {
+            UserDefaults.standard.set(true, forKey: key)
+        }
+    }
+}
+
+/// `Batty --render-preview out.png [--live] [--editing]` renders the panel to a PNG and exits.
+/// With --live it renders this Mac's real readings instead of sample data; --editing shows edit mode.
+@MainActor
+func renderPreview(to path: String, live: Bool) async {
+    Customization.shared.editing = CommandLine.arguments.contains("--editing")
+    let store: BatteryStore
+    if live {
+        store = BatteryStore()
+        await store.refresh()
+    } else {
+        store = BatteryStore.sample(lowPower: CommandLine.arguments.contains("--lowpower"))
+    }
+    var png: Data?
+    if CommandLine.arguments.contains("--appkit") {
+        // Through a real NSHostingView, as the menu bar panel draws it (ImageRenderer can't
+        // draw drag-and-drop views and paints them yellow).
+        let hosting = NSHostingView(rootView: BatteryPanelView(store: store))
+        hosting.frame = NSRect(origin: .zero, size: hosting.fittingSize)
+        hosting.layoutSubtreeIfNeeded()
+        if let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            png = rep.representation(using: .png, properties: [:])
+        }
+    } else {
+        let renderer = ImageRenderer(content: BatteryPanelView(store: store))
+        renderer.scale = 2
+        if let tiff = renderer.nsImage?.tiffRepresentation {
+            png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+        }
+    }
+    guard let png else {
+        FileHandle.standardError.write(Data("render failed\n".utf8))
+        exit(1)
+    }
+    try? png.write(to: URL(fileURLWithPath: path))
+    print("wrote \(path)")
+    for device in [store.mac].compactMap({ $0 }) + store.macAccessories {
+        print("  \(device.name): \(device.primaryPercent.map { "\($0)%" } ?? "?") [\(device.id)]")
+    }
+    exit(0)
+}
+
+/// `Batty --render-icon out.png`: the menu bar icon at several levels, on light and dark bars.
+@MainActor
+func renderIcons(to path: String) {
+    let states: [(Int, Bool, Bool, Bool)] = [(84, false, false, false), (62, true, false, false), (84, false, false, true), (15, false, false, true), (100, true, false, true), (30, true, false, true), (60, false, true, true), (60, true, true, true)]
+    let scale: CGFloat = 4, cellW: CGFloat = 40, rowH: CGFloat = 24
+    let size = NSSize(width: cellW * CGFloat(states.count) * scale, height: rowH * 2 * scale)
+    let canvas = NSImage(size: size)
+    canvas.lockFocus()
+    for (row, dark) in [false, true].enumerated() {
+        let bar = NSRect(x: 0, y: CGFloat(1 - row) * rowH * scale, width: size.width, height: rowH * scale)
+        (dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.93, alpha: 1)).setFill()
+        bar.fill()
+        for (i, state) in states.enumerated() {
+            let icon = BatteryIcon.image(percent: state.0, charging: state.1, lowPower: state.2, awake: state.3)
+            let tinted = NSImage(size: icon.size, flipped: false) { rect in
+                if icon.isTemplate {
+                    icon.draw(in: rect)
+                    (dark ? NSColor.white : NSColor.black).setFill()
+                    rect.fill(using: .sourceAtop)
+                } else {
+                    NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
+                        icon.draw(in: rect)
+                    }
+                }
+                return true
+            }
+            let w = icon.size.width * scale, h = icon.size.height * scale
+            let x = (CGFloat(i) * cellW + (cellW - icon.size.width) / 2) * scale
+            tinted.draw(in: NSRect(x: x, y: bar.midY - h / 2, width: w, height: h))
+        }
+    }
+    canvas.unlockFocus()
+    if let tiff = canvas.tiffRepresentation,
+       let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+        try? png.write(to: URL(fileURLWithPath: path))
+        print("wrote \(path)")
+    }
+}
+
+let arguments = CommandLine.arguments
+if let index = arguments.firstIndex(of: "--render-icon"), index + 1 < arguments.count {
+    MainActor.assumeIsolated { renderIcons(to: arguments[index + 1]) }
+    exit(0)
+}
+if let index = arguments.firstIndex(of: "--render-preview"), index + 1 < arguments.count {
+    let path = arguments[index + 1]
+    let live = arguments.contains("--live")
+    Task { @MainActor in await renderPreview(to: path, live: live) }
+    RunLoop.main.run()
+} else {
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
+    }
+}

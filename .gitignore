@@ -1,0 +1,20 @@
+.DS_Store
+.claude/
+.idea/
+.vscode/
+
+# Mac
+mac/.build/
+mac/*.app/
+mac/*.dmg
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+
+# Windows
+windows/dist/
+windows/*.syso
