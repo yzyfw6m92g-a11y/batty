@@ -172,56 +172,103 @@ private enum Palette {
     static let charging = Color(red: 0x32 / 255, green: 0xD7 / 255, blue: 0x4B / 255)
 }
 
+/// Full colour is Batty's own dark card. In the tinted and clear styles (Liquid Glass, and the
+/// monochrome desktop style) macOS repaints everything in one colour and keeps only how opaque
+/// each layer is: a dark grey and a white come out the same, and red and green are lost. So in
+/// those styles levels are told apart by opacity and shape, and low/charging get symbols.
+#if WIDGET_PREVIEW
+/// Previews only: stands in for the system's tint, which never reaches an offscreen render.
+@MainActor var previewAccent: Color?
+#else
+private let previewAccent: Color? = nil
+#endif
+
+private extension WidgetRenderingMode {
+    var isGlass: Bool { self != .fullColor }
+}
+
 private struct LevelBar: View {
     let row: Row
+    var height: CGFloat = 3
+    @Environment(\.widgetRenderingMode) private var mode
+
     var body: some View {
+        let glass = mode.isGlass
+        let h = glass ? height + 2 : height
         GeometryReader { geo in
+            let level = max(h, geo.size.width * CGFloat(min(max(row.percent, 0), 100)) / 100)
             ZStack(alignment: .leading) {
-                Capsule().fill(Palette.track)
-                Capsule()
-                    .fill(row.charging ? Palette.charging : row.isLow ? Palette.low : Palette.text)
-                    .frame(width: max(3, geo.size.width * CGFloat(row.percent) / 100))
+                if glass {
+                    // Lowlight: the empty part stays faint, outlined so the whole length reads.
+                    Capsule().fill(Color.primary.opacity(0.14))
+                    Capsule().strokeBorder(Color.primary.opacity(0.34), lineWidth: 1)
+                    // Highlight: the level itself, solid. Tinted styles paint it in the tint.
+                    Capsule().fill(previewAccent ?? Color.primary).frame(width: level).widgetAccentable()
+                } else {
+                    Capsule().fill(Palette.track)
+                    Capsule()
+                        .fill(row.charging ? Palette.charging : row.isLow ? Palette.low : Palette.text)
+                        .frame(width: level)
+                }
             }
         }
-        .frame(height: 3)
+        .frame(height: h)
     }
 }
 
-/// "72" with a small, muted "%". The number is the point.
-private func number(_ row: Row, size: CGFloat, weight: Font.Weight, percentSize: CGFloat) -> Text {
-    Text("\(row.percent)")
+/// "72" with a small, muted "%". The number is the point. In the glass styles, where red and
+/// green don't survive, a bolt marks charging and a "!" marks a low battery.
+private func number(_ row: Row, size: CGFloat, weight: Font.Weight, percentSize: CGFloat, glass: Bool) -> Text {
+    let digits = Text("\(row.percent)")
         .font(.system(size: size, weight: weight).monospacedDigit())
-        .foregroundColor(row.isLow ? Palette.low : Palette.text)
-    + Text("%")
+        .foregroundColor(glass ? .primary : row.isLow ? Palette.low : Palette.text)
+    let percent = Text("%")
         .font(.system(size: percentSize, weight: .regular))
-        .foregroundColor(Palette.muted)
+        .foregroundColor(glass ? Color.primary.opacity(0.6) : Palette.muted)
+    guard glass else { return digits + percent }
+    let marker = row.charging ? "bolt.fill" : row.isLow ? "exclamationmark" : nil
+    guard let marker else { return digits + percent }
+    return Text(Image(systemName: marker))
+        .font(.system(size: percentSize, weight: .bold))
+        .foregroundColor(.primary)
+        + Text(" ").font(.system(size: percentSize * 0.5)) + digits + percent
+}
+
+/// "18 W": green in full colour; a bolt and full strength in the glass styles.
+private func wattsLabel(_ watts: String, size: CGFloat, glass: Bool) -> Text {
+    if glass {
+        return Text(Image(systemName: "bolt.fill")) + Text(" " + watts)
+    }
+    return Text(watts).foregroundColor(Palette.charging)
 }
 
 private struct RowView: View {
     let row: Row
+    @Environment(\.widgetRenderingMode) private var mode
+
     var body: some View {
+        let glass = mode.isGlass
         HStack(spacing: 11) {
             Image(systemName: row.symbol)
                 .font(.system(size: 11, weight: .regular))
-                .foregroundStyle(Palette.muted)
+                .foregroundStyle(glass ? Color.primary.opacity(0.7) : Palette.muted)
                 .frame(width: 16)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
                     Text(row.name)
-                        .font(.system(size: 12, weight: .regular))
-                        .foregroundStyle(Palette.text.opacity(0.88))
+                        .font(.system(size: 12, weight: glass ? .medium : .regular))
+                        .foregroundStyle(glass ? Color.primary.opacity(0.92) : Palette.text.opacity(0.88))
                         .lineLimit(1)
                     if let watts = row.wattsText {
                         Spacer(minLength: 0)
-                        Text(watts)
+                        wattsLabel(watts, size: 10, glass: glass)
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Palette.charging)
                             .lineLimit(1)
                     }
                 }
                 LevelBar(row: row)
             }
-            number(row, size: 17, weight: .semibold, percentSize: 10)
+            number(row, size: 17, weight: .semibold, percentSize: 10, glass: glass)
                 .frame(minWidth: 40, alignment: .trailing)
         }
         .opacity(row.stale ? 0.38 : 1)
@@ -231,19 +278,22 @@ private struct RowView: View {
 private struct Hero: View {
     let row: Row
     var size: CGFloat = 40
+    @Environment(\.widgetRenderingMode) private var mode
+
     var body: some View {
+        let glass = mode.isGlass
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 7) {
                 Image(systemName: row.symbol).font(.system(size: 11))
-                Text(row.name).font(.system(size: 11)).lineLimit(1)
+                Text(row.name).font(.system(size: 11, weight: glass ? .medium : .regular)).lineLimit(1)
                 if let watts = row.wattsText {
-                    Text(watts).font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.charging)
+                    wattsLabel(watts, size: 11, glass: glass).font(.system(size: 11, weight: .semibold))
                 }
             }
-            .foregroundStyle(Palette.muted)
+            .foregroundStyle(glass ? Color.primary.opacity(0.75) : Palette.muted)
             Spacer(minLength: 6)
-            number(row, size: size, weight: .light, percentSize: size * 0.42)
-            LevelBar(row: row).padding(.top, 10)
+            number(row, size: size, weight: glass ? .regular : .light, percentSize: size * 0.42, glass: glass)
+            LevelBar(row: row, height: glass ? 4 : 3).padding(.top, 10)
         }
     }
 }
@@ -254,7 +304,7 @@ private struct Empty: View {
             Image(systemName: "battery.75percent").font(.system(size: 18, weight: .light))
             Text("Open Batty").font(.system(size: 11))
         }
-        .foregroundStyle(Palette.muted)
+        .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
