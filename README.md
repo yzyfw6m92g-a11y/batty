@@ -14,7 +14,9 @@ the Windows system tray, and puts the same list on your Android home screen.
   accessories (headphones, mice, keyboards, trackpads), and every phone and tablet running Batty,
   plus whatever is connected to those.
 - **Charging speed.** Each device shows the watts going into its battery while it charges
-  ("Charging · 18 W"), visible from all the others.
+  ("Charging · 18 W"), visible from all the others. The charger supplies a little more (the device
+  uses some itself), and a computer's USB port gives a phone only about 15 W: a fast charger or
+  power bank shows a much higher number.
 - **Yours to arrange.** Rename batteries, drag them into your order, hide the ones you don't care
   about, and fold the Bluetooth section away.
 - **Stay Awake.** Keep the computer from sleeping for 15 minutes, an hour, six hours, or until the
