@@ -182,6 +182,10 @@ struct BatteryPanelView: View {
                                         .reorderable(Customization.key(device.name), list: list, keys: keys, editing: custom.editing)
                                         .batteryMenu(reported: device.name, list: list, keys: keys, shown: shown)
                                 }
+                                // An app using a lot of this phone's or tablet's battery: said right here.
+                                if let heavy = phone.heavy, !phone.isStale, !custom.editing {
+                                    PhoneHeavyCard(app: heavy)
+                                }
                             }
                         }
                     }

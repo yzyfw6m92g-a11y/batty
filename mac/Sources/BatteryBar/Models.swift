@@ -121,6 +121,21 @@ struct PhoneReport: Codable {
     /// Power going into its battery while charging (Batty 1.3.2 and later).
     let watts: Double?
     let accessories: [Accessory]?
+    /// The apps using its battery, biggest first (Batty for Android 1.5 and later; absent when
+    /// Android hasn't been told to share it).
+    let apps: [PhoneApp]?
+    /// The one app using a lot right now, if any.
+    let heavy: PhoneApp?
+}
+
+/// One app's use of a phone's or tablet's battery.
+struct PhoneApp: Codable, Hashable {
+    let name: String
+    /// Share of the whole battery used since the last charge, 0...100.
+    let percent: Int
+    let mah: Double?
+    /// Average draw over the last while, in watts (0 when not yet known).
+    let watts: Double?
 }
 
 /// The last report received from one phone, persisted across launches.
@@ -129,6 +144,9 @@ struct PhoneSnapshot: Identifiable, Codable, Hashable {
     var deviceName: String
     var receivedAt: Date
     var devices: [DeviceBattery]
+    /// Optional so snapshots saved by older versions still load.
+    var apps: [PhoneApp]? = nil
+    var heavy: PhoneApp? = nil
 
     var id: String { deviceId }
 

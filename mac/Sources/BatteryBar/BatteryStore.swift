@@ -227,7 +227,17 @@ final class BatteryStore: ObservableObject {
         }
 
         var updated = phones.filter { $0.deviceId != report.deviceId }
-        updated.append(PhoneSnapshot(deviceId: report.deviceId, deviceName: name, receivedAt: date, devices: devices))
+        // Reports come off the network: keep only sensible app figures.
+        func clean(_ app: PhoneApp) -> PhoneApp? {
+            let appName = String(app.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+            guard !appName.isEmpty, (0...100).contains(app.percent) else { return nil }
+            return PhoneApp(name: appName, percent: app.percent,
+                            mah: app.mah.flatMap { (0..<200_000).contains($0) ? $0 : nil },
+                            watts: app.watts.flatMap { (0..<100).contains($0) ? $0 : nil })
+        }
+        let apps = (report.apps ?? []).prefix(8).compactMap(clean)
+        updated.append(PhoneSnapshot(deviceId: report.deviceId, deviceName: name, receivedAt: date, devices: devices,
+                                     apps: apps.isEmpty ? nil : apps, heavy: report.heavy.flatMap(clean)))
         // Keep the eight most recently seen: the list can't grow without bound.
         if updated.count > 8 {
             updated = Array(updated.sorted { $0.receivedAt > $1.receivedAt }.prefix(8))
@@ -299,9 +309,9 @@ final class BatteryStore: ObservableObject {
         let now = Date()
         let store = BatteryStore(phones: [
             PhoneSnapshot(deviceId: "demo", deviceName: "Pixel 9 Pro", receivedAt: now.addingTimeInterval(-240), devices: [
-                DeviceBattery(id: "p1", name: "Pixel 9 Pro", kind: .phone, parts: [BatteryPart(label: "", percent: 72)], isCharging: true, watts: 18.2),
+                DeviceBattery(id: "p1", name: "Pixel 9 Pro", kind: .phone, parts: [BatteryPart(label: "", percent: 72)], watts: 2.1),
                 DeviceBattery(id: "p2", name: "Pixel Buds Pro 2", kind: .earbuds, parts: [BatteryPart(label: "", percent: 55)]),
-            ]),
+            ], heavy: heavy ? PhoneApp(name: "Maps", percent: 22, mah: 1060, watts: 1.8) : nil),
             PhoneSnapshot(deviceId: "demo-tab", deviceName: "Pixel Tablet", receivedAt: now.addingTimeInterval(-7200), devices: [
                 DeviceBattery(id: "t1", name: "Pixel Tablet", kind: .tablet, parts: [BatteryPart(label: "", percent: 41)]),
             ]),

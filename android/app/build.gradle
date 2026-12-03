@@ -10,8 +10,8 @@ android {
         applicationId 'io.github.yzyfw6m92g_a11y.batty'
         minSdk 31
         targetSdk 36
-        versionCode 7
-        versionName '1.4.0'
+        versionCode 8
+        versionName '1.5.0'
     }
 
     compileOptions {
@@ -22,4 +22,6 @@ android {
 
 dependencies {
     implementation 'androidx.work:work-runtime:2.9.1'
+
+    testImplementation 'junit:junit:4.13.2'
 }

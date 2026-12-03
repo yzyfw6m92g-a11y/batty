@@ -14,6 +14,18 @@
     <!-- Updates from the Mac (Updater): Android only accepts builds signed like this one. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- Only adb can grant these (pm grant): they let AppUsage run the dumpsys batterystats command, the
+         one way an app can see which apps use the battery (Settings' own numbers). Without them the app
+         just says how to turn it on. QUERY_ALL_PACKAGES is only for naming those apps. -->
+    <uses-permission
+        android:name="android.permission.DUMP"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
     <!-- Only adb can grant it (pm grant): lets WirelessDebugging keep Wireless debugging on at home. -->
     <uses-permission
         android:name="android.permission.WRITE_SECURE_SETTINGS"

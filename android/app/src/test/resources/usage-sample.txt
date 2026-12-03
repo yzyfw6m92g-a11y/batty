@@ -1,0 +1,29 @@
+    Estimated power use (mAh):
+      Capacity: 9800, Rated: 10880, Typical: 11200, Computed drain: 9182, actual drain: 9182
+    Global
+    UID u0a237: 2503 fg: 53.9 (2h 18m 14s 251ms) bg: 52.8 (1d 14h 36m 58s 952ms) fgs: 4.16 (4h 27m 10s 705ms) cached: 11.9 (2d 16h 16m 52s 22ms)
+      screen=2380 cpu=29.9 cpu:fg=25.4 cpu:bg=1.16 cpu:fgs=1.77 cpu:cached=1.61 audio=6.34 (6m 15s 900ms) audio:fg=6.34 (6m 15s 900ms) video=78.0 (9m 8s 269ms) video:fg=21.5 (3m 28s 34ms) video:bg=50.4 (5m 1s 689ms) video:fgs=0.0560 (343ms) video:cached=6.06 (
+      (on battery, screen on) screen=2380 cpu=25.8 cpu:fg=25.4 cpu:bg=0.171 cpu:fgs=0.0976 cpu:cached=0.174 audio=6.34 (6m 15s 900ms) audio:fg=6.34 (6m 15s 900ms) video=22.3 (3m 36s 103ms) video:fg=21.5 (3m 28s 34ms) video:bg=0.272 (2s 636ms) video:fgs=0.00248
+      (on battery, screen off/doze) cpu=4.10 cpu:fg=0.0000110 cpu:bg=0.987 cpu:fgs=1.67 cpu:cached=1.44 video=55.7 (5m 32s 166ms) video:bg=50.2 (4m 59s 53ms) video:fgs=0.0535 (319ms) video:cached=5.50 (32s 794ms) sensors=0.0156 sensors:bg=0.00582 sensors:fgs=0
+    UID 1000: 890 fg: 0.00581 (466ms) bg: 890 cached: 0.00496 (401ms)
+      cpu=585 cpu:fg=0.00552 cpu:bg=585 cpu:cached=0.00471 bluetooth=64.2 bluetooth:fg=0.0000720 bluetooth:bg=64.2 bluetooth:cached=0.0000620 camera=2.20 (36s 237ms) camera:bg=2.20 (36s 237ms) audio=2.94 (2m 54s 631ms) audio:bg=2.94 (2m 54s 631ms) sensors=168 
+      (on battery, screen on) cpu=69.6 cpu:bg=69.6 bluetooth=3.03 bluetooth:bg=3.03 camera=0.918 (15s 694ms) camera:bg=0.918 (15s 694ms) audio=2.94 (2m 54s 631ms) audio:bg=2.94 (2m 54s 631ms) gnss=0.127 (12s 102ms) gnss:bg=0.127 (12s 102ms) wifi=0.102 wifi:bg=
+      (on battery, screen off/doze) cpu=515 cpu:fg=0.00552 cpu:bg=515 cpu:cached=0.00471 bluetooth=61.2 bluetooth:fg=0.0000720 bluetooth:bg=61.2 bluetooth:cached=0.0000620 camera=1.29 (20s 543ms) camera:bg=1.29 (20s 543ms) sensors=168 sensors:fg=0.000194 senso
+    UID u0a432: 634 fg: 158 (24m 42s 301ms) bg: 50.6 (31m 56s 853ms) fgs: 0.0547 (247ms) cached: 0.00264 (145ms)
+      screen=426 cpu=16.0 cpu:fg=13.8 cpu:bg=2.22 cpu:fgs=0.00210 cpu:cached=0.000909 audio=24.9 (24m 36s 440ms) audio:fg=24.9 (24m 36s 2ms) audio:bg=0.00241 (143ms) audio:fgs=0.00415 (246ms) audio:cached=0.000826 (49ms) video=153 (24m 39s 647ms) video:fg=109 
+      (on battery, screen on) screen=426 cpu=15.0 cpu:fg=13.8 cpu:bg=1.27 cpu:cached=0.000909 audio=24.9 (24m 36s 38ms) audio:fg=24.9 (24m 35s 989ms) audio:cached=0.000826 (49ms) video=152 (24m 36s 409ms) video:fg=109 (17m 36s 361ms) video:bg=43.4 (7m 0s 43ms)
+      (on battery, screen off/doze) cpu=0.957 cpu:fg=0.0000900 cpu:bg=0.955 cpu:fgs=0.00210 audio=0.00678 (402ms) audio:fg=0.000219 (13ms) audio:bg=0.00241 (143ms) audio:fgs=0.00415 (246ms) video=0.543 (3s 238ms) video:fg=0.00218 (13ms) video:bg=0.500 (2s 979m
+    UID 0: 254 bg: 254
+      cpu=253 cpu:bg=253 wifi=1.15 wifi:bg=1.15
+      (on battery, screen on) cpu=34.4 cpu:bg=34.4 wifi=0.0439 wifi:bg=0.0439
+      (on battery, screen off/doze) cpu=219 cpu:bg=219 wifi=1.11 wifi:bg=1.11
+    UID u0a342: 132 bg: 24.0 (23m 38s 571ms) fgs: 0.627 (5m 46s 935ms) cached: 108 (3d 21h 32m 10s 894ms)
+      cpu=18.7 cpu:bg=8.74 cpu:fgs=0.480 cpu:cached=9.45 bluetooth=64.2 bluetooth:bg=10.2 bluetooth:fgs=0.0903 bluetooth:cached=53.9 sensors=21.2 sensors:bg=3.45 sensors:fgs=0.0183 sensors:cached=17.8 wifi=20.9 wifi:bg=1.18 wifi:fgs=0.0376 wifi:cached=19.7 wak
+      (on battery, screen on) cpu=1.72 cpu:bg=1.00 cpu:fgs=0.387 cpu:cached=0.333 bluetooth=3.03 bluetooth:bg=0.0660 bluetooth:fgs=0.0764 bluetooth:cached=2.89 sensors=0.539 sensors:bg=0.0118 sensors:fgs=0.0136 sensors:cached=0.514 wifi=0.195 wifi:bg=0.0294 wi
+      (on battery, screen off/doze) cpu=16.9 cpu:bg=7.73 cpu:fgs=0.0935 cpu:cached=9.12 bluetooth=61.2 bluetooth:bg=10.2 bluetooth:fgs=0.0139 bluetooth:cached=51.0 sensors=20.7 sensors:bg=3.44 sensors:fgs=0.00471 sensors:cached=17.2 wifi=20.7 wifi:bg=1.15 wifi
+    UID u0a217: 127 fg: 0.0119 (6s 905ms) bg: 4.68 (2h 29m 42s 264ms) fgs: 120 (4d 13h 19m 11s 847ms) cached: 0.0429 (2s 419ms)
+      screen=1.99 cpu=41.5 cpu:fg=0.00981 cpu:bg=1.96 cpu:fgs=39.5 cpu:cached=0.0384 bluetooth=64.2 bluetooth:fg=0.00205 bluetooth:bg=2.67 bluetooth:fgs=61.5 bluetooth:cached=0.000376 sensors=0.195 sensors:fg=0.00000300 sensors:bg=0.00435 sensors:fgs=0.190 gns
+      (on battery, screen on) screen=1.99 cpu=2.72 cpu:fg=0.00981 cpu:bg=1.96 cpu:fgs=0.755 bluetooth=3.03 bluetooth:fg=0.00205 bluetooth:bg=2.67 bluetooth:fgs=0.365 sensors=0.00494 sensors:fg=0.00000300 sensors:bg=0.00435 sensors:fgs=0.000595 gnss=0.000325 (3
+      (on battery, screen off/doze) cpu=38.8 cpu:bg=0.000154 cpu:fgs=38.8 cpu:cached=0.0384 bluetooth=61.2 bluetooth:bg=0.000152 bluetooth:fgs=61.2 bluetooth:cached=0.000376 sensors=0.190 sensors:fgs=0.190 gnss=0.635 (1m 0s 318ms) gnss:fgs=0.635 (1m 0s 318ms) 
+    UID u0a614: 111 bg: 111
+      cpu=97.4 cpu:bg=97.4 wifi=6.37 wifi:bg=6.37 wakelock=7.52 (1m 58s 940ms) wakelock:bg=7.52 (1m 58s 940ms)

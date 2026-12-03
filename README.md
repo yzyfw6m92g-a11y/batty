@@ -20,7 +20,8 @@ the Windows system tray, and puts the same list on your Android home screen.
 - **What's using the power.** On battery, each device shows what it's using ("using 14 W"). On
   a Mac, a "Power by app" list shows which apps use the most, in watts, and a red **Heavy drain**
   card appears at the top whenever one app is hogging the battery, with no clicking. Phones and
-  tablets show the same card for the Mac. Apple silicon only: the numbers are the processor
+  tablets show the same card for the Mac, and the Mac shows one for an app hogging a phone or
+  tablet (see Android below). Apple silicon only: the numbers are the processor
   energy macOS measures for each app (graphics and the screen show up as "everything else").
 - **Yours to arrange.** Rename batteries, drag them into your order, hide the ones you don't care
   about, and fold the Bluetooth section away.
@@ -70,6 +71,17 @@ Batty uses the WebView2 runtime that comes with Windows 11 (and almost every Win
    keep your computer up to date while the screen is off).
 3. On the same Wi‑Fi as your computer it finds it by itself. Long-press your home screen →
    **Widgets** → Batty to add the widget.
+
+**Which apps use the battery (optional).** Android keeps that from ordinary apps. To switch it on,
+connect the device and run these once, on a computer with
+[adb](https://developer.android.com/tools/adb) (replace nothing: the package name is Batty's):
+
+    adb shell pm grant io.github.yzyfw6m92g_a11y.batty android.permission.DUMP
+    adb shell pm grant io.github.yzyfw6m92g_a11y.batty android.permission.PACKAGE_USAGE_STATS
+
+Batty then runs one command, `dumpsys batterystats --usage`, and nothing else with them: Android's
+own per-app figures, the same as Settings → Battery. Undo it with `pm revoke` and the same lines.
+The app shows these lines (with a Copy button) under "Set up" until they're done.
 
 **Away from home:** install [Tailscale](https://tailscale.com) on the computer and the phone.
 Batty learns the computer's Tailscale address while you're home and uses it when you're out.

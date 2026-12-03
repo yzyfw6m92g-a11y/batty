@@ -292,6 +292,12 @@ public class MainActivity extends Activity {
         Lineup.MacPower macPower = editing ? null : Lineup.macPower(this);
         if (macPower != null && !macPower.stale && macPower.heavy != null) left.addView(heavyCard(macPower));
 
+        // …and this device's own, when Android lets us see which app it is.
+        AppUsage.Report usage = editing ? null : AppUsage.cached(this);
+        boolean usageUsable = usage != null && usage.status == AppUsage.Status.OK
+                && System.currentTimeMillis() - usage.atMs < Lineup.STALE_MS;
+        if (usageUsable && usage.heavy != null) left.addView(ownHeavyCard(usage));
+
         Lineup.Lists lists = Lineup.load(this, editing);
 
         // Batteries: phones, tablets, the Mac. The first one is shown large.
@@ -308,8 +314,9 @@ public class MainActivity extends Activity {
                     "Open Batty on your Mac or PC and stay on the same Wi‑Fi."));
         }
 
-        // The Mac's top apps, folded away until tapped.
+        // The apps using the most power: the Mac's, then this device's; folded away until tapped.
         if (macPower != null && !macPower.stale) addMacApps(left, macPower);
+        if (usageUsable) addOwnApps(left, usage);
 
         // Bluetooth: every accessory, whichever device it's connected to. Folds away.
         LinearLayout btColumn = wide ? right : left;
@@ -335,6 +342,8 @@ public class MainActivity extends Activity {
             });
             (lists.bluetooth.isEmpty() ? left : btColumn).addView(more);
         }
+
+        if (!editing && AppUsage.needsSetup(this)) right.addView(usageSetupCard());
 
         right.addView(firstInColumn(right, sectionTitle("Away from home Wi‑Fi", null, TEXT3)));
         right.addView(tailscaleCard(prefs));
@@ -766,13 +775,30 @@ public class MainActivity extends Activity {
 
     private View heavyCard(Lineup.MacPower power) {
         Lineup.MacHeavy heavy = power.heavy;
+        List<String> parts = new ArrayList<>();
+        if (heavy.onBattery && heavy.share >= 5) parts.add(heavy.share + "% of its drain");
+        if (heavy.gpu >= 35) parts.add("GPU " + heavy.gpu + "%");
+        if (parts.isEmpty()) parts.add("Using a lot of power");
+        // Watts, or the graphics chip's busy share when processor watts are small.
+        boolean watts = heavy.watts >= 1 || heavy.gpu < 5;
+        return heavyView((heavy.onBattery ? "HEAVY DRAIN" : "HEAVY USE") + "  ·  " + power.macName.toUpperCase(),
+                heavy.name, android.text.TextUtils.join("  ·  ", parts),
+                watts ? Batteries.wattsText(heavy.watts).split(" ")[0] : String.valueOf(heavy.gpu),
+                watts ? "W" : "% GPU", v -> {
+                    Lineup.setMacAppsOpen(this, true);
+                    render();
+                });
+    }
+
+    /** The red alert card: who, what it's doing, and the big number. */
+    private View heavyView(String title, String appName, String detail, String value, String unit,
+                           View.OnClickListener onClick) {
         LinearLayout card = card(dp(14));
         card.setBackground(round(CARD, dp(14), 0x73FF453A));
 
-        TextView title = text((heavy.onBattery ? "HEAVY DRAIN" : "HEAVY USE") + "  ·  "
-                + power.macName.toUpperCase(), 11, LOW, true);
-        title.setLetterSpacing(0.08f);
-        card.addView(title);
+        TextView titleView = text(title, 11, LOW, true);
+        titleView.setLetterSpacing(0.08f);
+        card.addView(titleView);
 
         LinearLayout line = new LinearLayout(this);
         line.setOrientation(LinearLayout.HORIZONTAL);
@@ -780,22 +806,14 @@ public class MainActivity extends Activity {
         line.setPadding(0, dp(10), 0, 0);
 
         LinearLayout names = vertical();
-        TextView name = text(heavy.name, 15, TEXT, true);
+        TextView name = text(appName, 15, TEXT, true);
         name.setSingleLine(true);
         names.addView(name);
-        List<String> parts = new ArrayList<>();
-        if (heavy.onBattery && heavy.share >= 5) parts.add(heavy.share + "% of its drain");
-        if (heavy.gpu >= 35) parts.add("GPU " + heavy.gpu + "%");
-        if (parts.isEmpty()) parts.add("Using a lot of power");
-        TextView detail = text(android.text.TextUtils.join("  ·  ", parts), 12, TEXT2, false);
-        detail.setSingleLine(true);
-        names.addView(detail);
+        TextView detailView = text(detail, 12, TEXT2, false);
+        detailView.setSingleLine(true);
+        names.addView(detailView);
         line.addView(names, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Watts, or the graphics chip's busy share when processor watts are small.
-        boolean watts = heavy.watts >= 1 || heavy.gpu < 5;
-        String value = watts ? Batteries.wattsText(heavy.watts).split(" ")[0] : String.valueOf(heavy.gpu);
-        String unit = watts ? "W" : "% GPU";
         SpannableStringBuilder big = new SpannableStringBuilder(value);
         big.setSpan(new ForegroundColorSpan(LOW), 0, big.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         int end = big.length();
@@ -811,11 +829,109 @@ public class MainActivity extends Activity {
         line.addView(number);
         card.addView(line);
 
-        card.setOnClickListener(v -> {
-            Lineup.setMacAppsOpen(this, true);
+        if (onClick != null) card.setOnClickListener(onClick);
+        return card;
+    }
+
+    // MARK: - Which apps are using this device's battery
+
+    /** This device's own heavy app (shown first) and its app list (folded), or the setup hint. */
+    private View ownHeavyCard(AppUsage.Report usage) {
+        AppUsage.Item heavy = usage.heavy;
+        String where = Batteries.isTablet(this) ? "THIS TABLET" : "THIS PHONE";
+        String detail = heavy.percent + "% of the battery since charge";
+        return heavyView("HEAVY DRAIN  ·  " + where, heavy.name, detail,
+                Batteries.wattsText(heavy.watts).split(" ")[0], "W", v -> {
+                    Lineup.setUsageAppsOpen(this, true);
+                    render();
+                });
+    }
+
+    private void addOwnApps(LinearLayout column, AppUsage.Report usage) {
+        if (usage.items.isEmpty()) return;
+        boolean open = Lineup.usageAppsOpen(this);
+        String where = Batteries.isTablet(this) ? "THIS TABLET" : "THIS PHONE";
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(4), dp(18), dp(4), dp(8));
+        TextView title = text("POWER BY APP  ·  " + where + (open ? "  ▾" : "  ▸"), 11, TEXT3, true);
+        title.setLetterSpacing(0.08f);
+        header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (!open) {
+            AppUsage.Item top = usage.items.get(0);
+            header.addView(text(top.name + " · " + top.percent + "%", 11, TEXT3, false));
+        }
+        header.setOnClickListener(v -> {
+            Lineup.setUsageAppsOpen(this, !open);
             render();
         });
+        column.addView(header);
+        if (!open) return;
+
+        LinearLayout card = card(dp(14));
+        for (int i = 0; i < usage.items.size(); i++) {
+            AppUsage.Item item = usage.items.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, i == 0 ? 0 : dp(10), 0, 0);
+
+            LinearLayout names = vertical();
+            TextView name = text(item.name, 14, item.system ? TEXT2 : TEXT, true);
+            name.setSingleLine(true);
+            names.addView(name);
+            if (item.watts >= 0.1) names.addView(text("now " + Batteries.wattsText(item.watts), 11, TEXT2, false));
+            row.addView(names, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView share = text(item.percent < 1 ? "<1%" : item.percent + "%", 15,
+                    usage.heavy != null && usage.heavy.uid == item.uid ? LOW : item.system ? TEXT2 : TEXT, true);
+            share.setFontFeatureSettings("tnum");
+            row.addView(share);
+            card.addView(row);
+        }
+        TextView note = text("Android's own estimate of the battery each app has used since the last charge, "
+                + "the same as Settings → Battery.", 10, TEXT3, false);
+        note.setPadding(0, dp(12), 0, 0);
+        card.addView(note);
+        column.addView(card);
+    }
+
+    /** Shown only until the permission is granted: what to run, once. */
+    private View usageSetupCard() {
+        LinearLayout card = card(dp(14));
+        LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout names = vertical();
+        names.addView(text("Which apps use the battery", 14, TEXT, true));
+        TextView sub = text("Off. Tap to see how to turn it on.", 12, TEXT2, false);
+        sub.setPadding(0, dp(2), 0, 0);
+        names.addView(sub);
+        line.addView(names, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        line.addView(text("Set up", 13, TEXT2, true));
+        card.addView(line);
+        card.setOnClickListener(v -> showUsageSetup());
         return card;
+    }
+
+    private void showUsageSetup() {
+        String commands = AppUsage.setupCommands(this);
+        new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Which apps use the battery")
+                .setMessage("Android only shows other apps' battery use to an app it has been told to trust. "
+                        + "Run these two lines once, on a computer with adb, with this device connected:\n\n"
+                        + commands + "\n\nBatty then runs one command, dumpsys batterystats --usage, and nothing else "
+                        + "with them. To turn it off again, run the same lines with revoke instead of grant.")
+                .setPositiveButton("Copy", (d, w) -> {
+                    android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
+                    if (clipboard != null) {
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("adb commands", commands));
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     private View macAppsHeader(Lineup.MacPower power, boolean open) {

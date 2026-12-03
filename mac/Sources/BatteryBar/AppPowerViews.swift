@@ -260,3 +260,52 @@ struct AppPowerRow: View {
         }
     }
 }
+
+// MARK: - A phone's or tablet's heavy app
+
+/// The same alert as the Mac's, for an app on a phone or tablet. Compact: those apps have no icon here.
+struct PhoneHeavyCard: View {
+    let app: PhoneApp
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "flame.fill")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(Theme.low)
+                .frame(width: 26)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("HEAVY DRAIN")
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(0.8)
+                    .foregroundColor(Theme.low)
+                Text(app.name)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(Theme.textPrimary)
+                    .lineLimit(1)
+                Text("\(app.percent)% of the battery since charge")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            if let watts = app.watts, watts >= 0.1 {
+                HStack(alignment: .firstTextBaseline, spacing: 1) {
+                    Text(DeviceBattery.wattsText(watts).split(separator: " ").first.map(String.init) ?? "")
+                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundColor(Theme.low)
+                    Text("W")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundColor(Theme.textSecondary)
+                }
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.card)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.low.opacity(0.45), lineWidth: 1)
+        )
+    }
+}

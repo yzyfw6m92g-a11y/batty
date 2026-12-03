@@ -83,6 +83,7 @@ final class Reporter {
         try {
             report = buildReport(context).toString();
         } catch (Exception e) {
+            android.util.Log.w("BattyUsage", "couldn't build the report", e);
             prefs.edit().putString(KEY_LAST_ERROR, "Couldn't read batteries").apply();
             return false;
         }
@@ -217,7 +218,7 @@ final class Reporter {
         for (Batteries.Reading reading : Batteries.accessories(context)) {
             accessories.put(new JSONObject().put("name", reading.name).put("battery", reading.percent));
         }
-        return new JSONObject()
+        JSONObject report = new JSONObject()
                 .put("deviceId", deviceId(context))
                 .put("deviceName", phone.name)
                 .put("kind", phone.kind)
@@ -225,6 +226,31 @@ final class Reporter {
                 .put("charging", phone.charging)
                 .put("watts", phone.watts > 0 ? Math.round(phone.watts * 10) / 10.0 : JSONObject.NULL)
                 .put("accessories", accessories);
+
+        // Which apps are using this device's battery, if Android lets us see (AppUsage). Whatever goes
+        // wrong in there, the battery report itself must still go out.
+        try {
+            AppUsage.Report usage = AppUsage.refresh(context, false);
+            if (usage.status == AppUsage.Status.OK) {
+                JSONArray apps = new JSONArray();
+                for (AppUsage.Item item : usage.items) {
+                    if (item.system) continue;
+                    apps.put(usageJson(item));
+                    if (apps.length() == 5) break;
+                }
+                report.put("apps", apps);
+                if (usage.heavy != null) report.put("heavy", usageJson(usage.heavy));
+            }
+        } catch (Exception | LinkageError e) {
+            android.util.Log.w("BattyUsage", "left app usage out of the report", e);
+        }
+        return report;
+    }
+
+    private static JSONObject usageJson(AppUsage.Item item) throws Exception {
+        return new JSONObject().put("name", item.name).put("percent", item.percent)
+                .put("mah", Math.round(item.mah * 10) / 10.0)
+                .put("watts", Math.round(item.watts * 10) / 10.0);
     }
 
     private static boolean post(Context context, String base, String token, String body, String route) {

@@ -192,6 +192,16 @@ final class Lineup {
     }
 
     private static final String KEY_MAC_APPS_OPEN = "mac_apps_open";
+    private static final String KEY_USAGE_APPS_OPEN = "usage_apps_open";
+
+    /** The folded list of this device's own apps (Power by app · This phone). */
+    static boolean usageAppsOpen(Context context) {
+        return prefs(context).getBoolean(KEY_USAGE_APPS_OPEN, false);
+    }
+
+    static void setUsageAppsOpen(Context context, boolean open) {
+        prefs(context).edit().putBoolean(KEY_USAGE_APPS_OPEN, open).apply();
+    }
 
     static boolean macAppsOpen(Context context) {
         return prefs(context).getBoolean(KEY_MAC_APPS_OPEN, false);
