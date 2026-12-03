@@ -288,6 +288,10 @@ public class MainActivity extends Activity {
             left.addView(card);
         }
 
+        // An app using a lot of the Mac's power goes first: seen at a glance, no scrolling.
+        Lineup.MacPower macPower = editing ? null : Lineup.macPower(this);
+        if (macPower != null && !macPower.stale && macPower.heavy != null) left.addView(heavyCard(macPower));
+
         Lineup.Lists lists = Lineup.load(this, editing);
 
         // Batteries: phones, tablets, the Mac. The first one is shown large.
@@ -303,6 +307,9 @@ public class MainActivity extends Activity {
             left.addView(hint("Looking for your computer",
                     "Open Batty on your Mac or PC and stay on the same Wi‑Fi."));
         }
+
+        // The Mac's top apps, folded away until tapped.
+        if (macPower != null && !macPower.stale) addMacApps(left, macPower);
 
         // Bluetooth: every accessory, whichever device it's connected to. Folds away.
         LinearLayout btColumn = wide ? right : left;
@@ -405,8 +412,12 @@ public class MainActivity extends Activity {
             String watts = entry.chargingWatts();
             return watts != null ? "Charging  ·  " + watts : "Charging";
         }
-        if (entry.detail != null && !entry.detail.isEmpty()) return entry.where + "  ·  " + entry.detail;
-        return entry.where;
+        // On battery: what it's using, right after where it is ("Mac  ·  using 14 W  ·  6h 48m remaining").
+        String subtitle = entry.where;
+        String drain = entry.drainWatts();
+        if (drain != null) subtitle += "  ·  using " + drain;
+        if (entry.detail != null && !entry.detail.isEmpty()) subtitle += "  ·  " + entry.detail;
+        return subtitle;
     }
 
     private int subtitleColor(Lineup.Entry entry) {
@@ -742,6 +753,119 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    // MARK: - Which apps are using the Mac's power
+
+    private void addMacApps(LinearLayout column, Lineup.MacPower power) {
+        if (power.apps.isEmpty()) return;
+        boolean open = Lineup.macAppsOpen(this);
+        column.addView(macAppsHeader(power, open));
+        if (open) column.addView(macAppsCard(power));
+    }
+
+    private View heavyCard(Lineup.MacPower power) {
+        Lineup.MacHeavy heavy = power.heavy;
+        LinearLayout card = card(dp(14));
+        card.setBackground(round(CARD, dp(14), 0x73FF453A));
+
+        TextView title = text((heavy.onBattery ? "HEAVY DRAIN" : "HEAVY USE") + "  ·  "
+                + power.macName.toUpperCase(), 11, LOW, true);
+        title.setLetterSpacing(0.08f);
+        card.addView(title);
+
+        LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setPadding(0, dp(10), 0, 0);
+
+        LinearLayout names = vertical();
+        TextView name = text(heavy.name, 15, TEXT, true);
+        name.setSingleLine(true);
+        names.addView(name);
+        List<String> parts = new ArrayList<>();
+        if (heavy.onBattery && heavy.share >= 5) parts.add(heavy.share + "% of its drain");
+        if (heavy.gpu >= 35) parts.add("GPU " + heavy.gpu + "%");
+        if (parts.isEmpty()) parts.add("Using a lot of power");
+        TextView detail = text(android.text.TextUtils.join("  ·  ", parts), 12, TEXT2, false);
+        detail.setSingleLine(true);
+        names.addView(detail);
+        line.addView(names, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // Watts, or the graphics chip's busy share when processor watts are small.
+        boolean watts = heavy.watts >= 1 || heavy.gpu < 5;
+        String value = watts ? Batteries.wattsText(heavy.watts).split(" ")[0] : String.valueOf(heavy.gpu);
+        String unit = watts ? "W" : "% GPU";
+        SpannableStringBuilder big = new SpannableStringBuilder(value);
+        big.setSpan(new ForegroundColorSpan(LOW), 0, big.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        int end = big.length();
+        big.append(unit);
+        big.setSpan(new AbsoluteSizeSpan(14, true), end, big.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        big.setSpan(new ForegroundColorSpan(TEXT2), end, big.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        TextView number = new TextView(this);
+        number.setText(big);
+        number.setTextSize(28);
+        number.setTypeface(Typeface.create(Typeface.DEFAULT, 600, false));
+        number.setFontFeatureSettings("tnum");
+        number.setIncludeFontPadding(false);
+        line.addView(number);
+        card.addView(line);
+
+        card.setOnClickListener(v -> {
+            Lineup.setMacAppsOpen(this, true);
+            render();
+        });
+        return card;
+    }
+
+    private View macAppsHeader(Lineup.MacPower power, boolean open) {
+        LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setPadding(dp(4), dp(18), dp(4), dp(8));
+        TextView title = text("POWER BY APP  ·  " + power.macName.toUpperCase() + (open ? "  ▾" : "  ▸"), 11, TEXT3, true);
+        title.setLetterSpacing(0.08f);
+        line.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (!open) {
+            Lineup.MacApp top = power.apps.get(0);
+            line.addView(text(top.name + " · " + Batteries.wattsText(top.watts), 11, TEXT3, false));
+        }
+        line.setOnClickListener(v -> {
+            Lineup.setMacAppsOpen(this, !open);
+            render();
+        });
+        return line;
+    }
+
+    private View macAppsCard(Lineup.MacPower power) {
+        LinearLayout card = card(dp(14));
+        for (int i = 0; i < power.apps.size(); i++) {
+            Lineup.MacApp app = power.apps.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, i == 0 ? 0 : dp(10), 0, 0);
+
+            LinearLayout names = vertical();
+            TextView name = text(app.name, 14, TEXT, true);
+            name.setSingleLine(true);
+            names.addView(name);
+            if (app.gpu >= 15) {
+                TextView gpu = text("GPU " + app.gpu + "%", 11, TEXT2, false);
+                names.addView(gpu);
+            }
+            row.addView(names, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView watts = text(app.watts < 0.1 ? "<0.1 W" : Batteries.wattsText(app.watts), 15,
+                    app.watts >= 3 ? LOW : TEXT, true);
+            watts.setFontFeatureSettings("tnum");
+            row.addView(watts);
+            card.addView(row);
+        }
+        TextView note = text("Processor energy macOS measures for each app, over the last few minutes.", 10, TEXT3, false);
+        note.setPadding(0, dp(12), 0, 0);
+        card.addView(note);
+        return card;
     }
 
     private View warning(String title, String body) {

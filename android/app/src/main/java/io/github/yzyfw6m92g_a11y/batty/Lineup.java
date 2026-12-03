@@ -88,6 +88,11 @@ final class Lineup {
             return charging && !stale && watts > 0 ? Batteries.wattsText(watts) : null;
         }
 
+        /** "1.2 W" while running on battery with a fresh reading (what it's using), otherwise null. */
+        String drainWatts() {
+            return !charging && !stale && watts > 0 ? Batteries.wattsText(watts) : null;
+        }
+
         boolean renamed() { return !name.equals(original); }
 
         boolean low() { return percent <= 20 && !charging; }
@@ -109,6 +114,91 @@ final class Lineup {
         }
 
         boolean isEmpty() { return batteries.isEmpty() && bluetooth.isEmpty(); }
+    }
+
+    // MARK: - The Mac's power picture (which apps are using it)
+
+    static final class MacApp {
+        final String name;
+        final double watts;
+        /** Graphics-chip busy share, percent (0: negligible). */
+        final int gpu;
+
+        MacApp(String name, double watts, int gpu) {
+            this.name = name;
+            this.watts = watts;
+            this.gpu = gpu;
+        }
+    }
+
+    static final class MacHeavy {
+        final String name;
+        final double watts;
+        final int gpu;
+        /** Share of the Mac's drain, percent (0: not known). */
+        final int share;
+        final boolean onBattery;
+
+        MacHeavy(String name, double watts, int gpu, int share, boolean onBattery) {
+            this.name = name;
+            this.watts = watts;
+            this.gpu = gpu;
+            this.share = share;
+            this.onBattery = onBattery;
+        }
+    }
+
+    static final class MacPower {
+        final String macName;
+        final boolean onBattery;
+        /** The Mac hasn't answered for a while: its numbers are old. */
+        final boolean stale;
+        final List<MacApp> apps = new ArrayList<>();
+        MacHeavy heavy;
+
+        MacPower(String macName, boolean onBattery, boolean stale) {
+            this.macName = macName;
+            this.onBattery = onBattery;
+            this.stale = stale;
+        }
+    }
+
+    /** From the Mac's last answer; null when it isn't sending app power (older Mac app, a PC). */
+    static MacPower macPower(Context context) {
+        SharedPreferences prefs = Reporter.prefs(context);
+        String raw = prefs.getString(Reporter.KEY_MAC_STATUS, null);
+        if (raw == null) return null;
+        try {
+            JSONObject status = new JSONObject(raw);
+            JSONObject power = status.optJSONObject("power");
+            if (power == null) return null;
+            long lastSync = prefs.getLong(Reporter.KEY_LAST_SYNC, 0);
+            MacPower result = new MacPower(shortName(status.optString("macName", "your computer")),
+                    power.optBoolean("onBattery"), System.currentTimeMillis() - lastSync > STALE_MS);
+            JSONArray apps = power.optJSONArray("apps");
+            for (int i = 0; apps != null && i < apps.length(); i++) {
+                JSONObject a = apps.getJSONObject(i);
+                result.apps.add(new MacApp(a.optString("name"), a.optDouble("watts", 0), a.optInt("gpu", 0)));
+            }
+            JSONObject heavy = power.optJSONObject("heavy");
+            if (heavy != null) {
+                result.heavy = new MacHeavy(heavy.optString("name"), heavy.optDouble("watts", 0),
+                        heavy.optInt("gpu", 0), heavy.optInt("share", 0), heavy.optBoolean("onBattery"));
+            }
+            return result;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static final String KEY_MAC_APPS_OPEN = "mac_apps_open";
+
+    static boolean macAppsOpen(Context context) {
+        return prefs(context).getBoolean(KEY_MAC_APPS_OPEN, false);
+    }
+
+    static void setMacAppsOpen(Context context, boolean open) {
+        prefs(context).edit().putBoolean(KEY_MAC_APPS_OPEN, open).apply();
     }
 
     private Lineup() {}

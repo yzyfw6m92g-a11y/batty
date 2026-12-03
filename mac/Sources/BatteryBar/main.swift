@@ -51,7 +51,9 @@ func renderPreview(to path: String, live: Bool) async {
         store = BatteryStore()
         await store.refresh()
     } else {
-        store = BatteryStore.sample(lowPower: CommandLine.arguments.contains("--lowpower"))
+        store = BatteryStore.sample(lowPower: CommandLine.arguments.contains("--lowpower"),
+                                    heavy: !CommandLine.arguments.contains("--no-heavy"))
+        if CommandLine.arguments.contains("--expand-apps") { UserDefaults.standard.set(false, forKey: "appsCollapsed") }
     }
     var png: Data?
     if CommandLine.arguments.contains("--appkit") {
@@ -123,6 +125,9 @@ func renderIcons(to path: String) {
 }
 
 let arguments = CommandLine.arguments
+if arguments.contains("--selftest-power") {
+    exit(PowerSelfTest.run(live: arguments.contains("--live")))
+}
 if let index = arguments.firstIndex(of: "--render-icon"), index + 1 < arguments.count {
     MainActor.assumeIsolated { renderIcons(to: arguments[index + 1]) }
     exit(0)

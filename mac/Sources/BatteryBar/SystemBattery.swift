@@ -37,7 +37,8 @@ enum SystemBattery {
                     isCharging: charging,
                     isPluggedIn: pluggedIn,
                     note: macNote(desc: desc, percent: percent, charging: charging, pluggedIn: pluggedIn),
-                    watts: charging ? chargingWatts() : nil
+                    // Into the battery while charging; out of it (the whole Mac's draw) on battery.
+                    watts: charging ? chargingWatts() : (pluggedIn ? nil : drainWatts())
                 ))
             } else {
                 let name = (desc[kIOPSNameKey] as? String) ?? "Accessory"
@@ -66,6 +67,28 @@ enum SystemBattery {
         guard let milliamps = number("Amperage"), let millivolts = number("Voltage"),
               milliamps > 0, millivolts > 0 else { return nil }
         let watts = Double(milliamps) * Double(millivolts) / 1_000_000
+        return watts > 0.2 && watts < 250 ? watts : nil
+    }
+
+    /// What the whole Mac is consuming right now, in watts, while running on battery. The battery
+    /// gauge reports it as SystemLoad (refreshed about every 15 s); current × voltage is the fallback.
+    static func drainWatts() -> Double? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        if let telemetry = IORegistryEntryCreateCFProperty(service, "PowerTelemetryData" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? [String: Any],
+           let milliwatts = (telemetry["SystemLoad"] as? NSNumber)?.doubleValue {
+            let watts = milliwatts / 1000
+            if watts > 0.2 && watts < 250 { return watts }
+        }
+        func number(_ key: String) -> Int64? {
+            (IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue() as? NSNumber)?.int64Value
+        }
+        guard let milliamps = number("Amperage"), let millivolts = number("Voltage"),
+              milliamps < 0, millivolts > 0 else { return nil }
+        let watts = Double(-milliamps) * Double(millivolts) / 1_000_000
         return watts > 0.2 && watts < 250 ? watts : nil
     }
 

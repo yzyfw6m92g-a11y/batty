@@ -17,6 +17,11 @@ the Windows system tray, and puts the same list on your Android home screen.
   ("Charging · 18 W"), visible from all the others. The charger supplies a little more (the device
   uses some itself), and a computer's USB port gives a phone only about 15 W: a fast charger or
   power bank shows a much higher number.
+- **What's using the power.** On battery, each device shows what it's using ("using 14 W"). On
+  a Mac, a "Power by app" list shows which apps use the most, in watts, and a red **Heavy drain**
+  card appears at the top whenever one app is hogging the battery, with no clicking. Phones and
+  tablets show the same card for the Mac. Apple silicon only: the numbers are the processor
+  energy macOS measures for each app (graphics and the screen show up as "everything else").
 - **Yours to arrange.** Rename batteries, drag them into your order, hide the ones you don't care
   about, and fold the Bluetooth section away.
 - **Stay Awake.** Keep the computer from sleeping for 15 minutes, an hour, six hours, or until the

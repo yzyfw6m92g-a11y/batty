@@ -23,6 +23,9 @@ final class BatteryStore: ObservableObject {
     var requestPhoneReports: (() -> Void)?
     let awake = AwakeController()
     private var awakeForward: AnyCancellable?
+    /// Which apps are using the power (sampled in the background; see AppPower.swift).
+    let appPower = AppPowerMonitor()
+    private var appPowerForward: AnyCancellable?
     private var powerSources: [DeviceBattery] = []
     private var otherSources: [DeviceBattery] = []
     private var timer: Timer?
@@ -37,6 +40,7 @@ final class BatteryStore: ObservableObject {
     init(phones: [PhoneSnapshot]? = nil) {
         self.phones = phones ?? PhoneSnapshot.loadAll()
         awakeForward = awake.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        appPowerForward = appPower.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
     /// The level the menu bar icon shows: the Mac's own battery, or (on a desktop Mac) the lowest
@@ -50,6 +54,7 @@ final class BatteryStore: ObservableObject {
     }
 
     func start() {
+        appPower.start()
         refreshPowerSources()
         Task { await refresh() }
 
@@ -99,6 +104,7 @@ final class BatteryStore: ObservableObject {
         defer { isRefreshing = false }
 
         requestPhoneReports?()   // phones answer within ~1 s; their cards update on arrival
+        appPower.sampleIfStale()
         refreshPowerSources()
 
         let system = await Task.detached(priority: .userInitiated) {
@@ -205,7 +211,8 @@ final class BatteryStore: ObservableObject {
             parts: [BatteryPart(label: "", percent: report.battery)],
             isCharging: report.charging,
             updatedAt: date,
-            watts: report.charging ? report.watts.flatMap { (0.2..<250).contains($0) ? $0 : nil } : nil
+            // Going in while charging, the drain otherwise.
+            watts: report.watts.flatMap { (0.05..<250).contains($0) ? $0 : nil }
         )]
         for accessory in (report.accessories ?? []).prefix(12)
         where (0...100).contains(accessory.battery) && !accessory.name.isEmpty {
@@ -239,7 +246,7 @@ final class BatteryStore: ObservableObject {
         func wire(_ d: DeviceBattery) -> WireDevice {
             WireDevice(name: d.name, kind: d.kind.rawValue, percent: d.primaryPercent ?? 0,
                        charging: d.isCharging, detail: d.partsSummary ?? d.note,
-                       watts: d.isCharging ? d.watts.map { ($0 * 10).rounded() / 10 } : nil)
+                       watts: d.watts.map { ($0 * 10).rounded() / 10 })
         }
         let devices = ([mac].compactMap { $0 } + macAccessories).map(wire)
         var status = WireStatus(
@@ -263,12 +270,32 @@ final class BatteryStore: ObservableObject {
         if !custom.orders.isEmpty { status.orders = custom.orders }
         if !custom.hidden.isEmpty { status.hidden = custom.hidden.sorted() }
         status.android = AndroidRelease.current()
+        status.power = powerWire()
         return (try? JSONEncoder().encode(status)) ?? Data("{}".utf8)
+    }
+
+    /// The Mac's power picture as the phone shows it: the top apps, and the heavy one if any.
+    private func powerWire() -> WirePower? {
+        let power = appPower.snapshot
+        guard power.available else { return nil }
+        func percent(_ fraction: Double?) -> Int? {
+            guard let fraction, fraction >= 0.05 else { return nil }
+            return Int((fraction * 100).rounded())
+        }
+        let apps = power.apps.prefix(5).map {
+            WireApp(name: $0.name, watts: ($0.watts * 10).rounded() / 10, gpu: percent($0.gpuBusy))
+        }
+        let heavy = power.heavy.map {
+            WireHeavy(name: $0.name, watts: ($0.watts * 10).rounded() / 10, gpu: percent($0.gpuBusy),
+                      share: percent($0.drainShare), onBattery: $0.onBattery)
+        }
+        return WirePower(systemWatts: power.systemWatts.map { ($0 * 10).rounded() / 10 },
+                         onBattery: power.onBattery, apps: Array(apps), heavy: heavy)
     }
 
     // MARK: - Preview data
 
-    static func sample(lowPower: Bool = false) -> BatteryStore {
+    static func sample(lowPower: Bool = false, heavy: Bool = true) -> BatteryStore {
         let now = Date()
         let store = BatteryStore(phones: [
             PhoneSnapshot(deviceId: "demo", deviceName: "Pixel 9 Pro", receivedAt: now.addingTimeInterval(-240), devices: [
@@ -281,7 +308,8 @@ final class BatteryStore: ObservableObject {
         ])
         store.mac = DeviceBattery(
             id: "ps:internal", name: "Sam's MacBook Pro", kind: .mac,
-            parts: [BatteryPart(label: "", percent: 84)], note: "6h 48m remaining"
+            parts: [BatteryPart(label: "", percent: 84)], note: "6h 48m remaining",
+            watts: heavy ? 19.4 : 8.1
         )
         store.macAccessories = [
             DeviceBattery(id: "a1", name: "Magic Trackpad", kind: .trackpad, parts: [BatteryPart(label: "", percent: 63)]),
@@ -290,6 +318,7 @@ final class BatteryStore: ObservableObject {
         ]
         store.lastRefresh = now
         store.lowPowerMode = lowPower
+        store.appPower.setSnapshot(.sample(heavy: heavy))
         return store
     }
 }

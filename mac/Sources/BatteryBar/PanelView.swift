@@ -97,6 +97,8 @@ struct BatteryPanelView: View {
     @ObservedObject private var custom = Customization.shared
     /// The Bluetooth section's caret. Remembered across launches.
     @AppStorage("bluetoothCollapsed") private var bluetoothCollapsed = false
+    /// The "Power by app" list's caret. Folded until opened, to keep the panel short.
+    @AppStorage("appsCollapsed") private var appsCollapsed = true
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -123,8 +125,14 @@ struct BatteryPanelView: View {
                         )
                     }
 
+                    // An app using a lot of power: said right here, no clicking needed.
+                    if !custom.editing, let heavy = store.appPower.snapshot.heavy {
+                        HeavyAppCard(heavy: heavy) { appsCollapsed = false }
+                    }
+
                     if !custom.editing {
                         AwakeCard(awake: store.awake)
+                        PowerByAppSection(power: store.appPower.snapshot, collapsed: $appsCollapsed)
                     }
 
                     let list = Customization.bluetoothList
@@ -358,6 +366,17 @@ struct MacHeroCard: View {
                             .font(.system(size: 15, weight: .semibold, design: .rounded))
                             .monospacedDigit()
                             .foregroundColor(Theme.charging)
+                    } else if let drain = device.drainWattsText {
+                        // On battery: what the Mac is using right now.
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text("using")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(Theme.textSecondary)
+                            Text(drain)
+                                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundColor(Theme.textPrimary)
+                        }
                     }
                     if device.isCharging || device.isPluggedIn {
                         Image(systemName: "bolt.fill")
@@ -505,6 +524,8 @@ struct DeviceRow: View {
             if !stale, let watts = device.chargingWatts { return "Charging · \(watts)" }
             return "Charging"
         }
+        // On battery: what it's using, only while the reading is fresh.
+        if !stale, let drain = device.drainWattsText { return "Using \(drain)" }
         return device.note
     }
 

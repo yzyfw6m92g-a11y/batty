@@ -25,7 +25,10 @@ final class Batteries {
         final int percent;
         final boolean charging;
         final String detail;
-        /** Power going into the battery right now, in watts (0: not charging, or unknown). */
+        /**
+         * Power through the battery, in watts (0: unknown). Charging: going in. Otherwise the
+         * drain, i.e. what the device is using (averaged over the last several minutes).
+         */
         final double watts;
 
         Reading(String name, String kind, int percent, boolean charging, String detail) {
@@ -56,9 +59,15 @@ final class Batteries {
             int status = sticky.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
             charging = status == BatteryManager.BATTERY_STATUS_CHARGING
                     || status == BatteryManager.BATTERY_STATUS_FULL;
-            // Read even while discharging: it teaches chargingWatts which unit this device uses.
-            double w = chargingWatts(context, sticky.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0));
-            if (charging) watts = w;
+            int millivolts = sticky.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0);
+            // Read even when not charging: it teaches batteryWatts which unit this device uses.
+            double signed = batteryWatts(context, millivolts);
+            if (charging) {
+                watts = signed > 0.2 && signed < 250 ? signed : 0;
+                resetDrainBaseline(context);
+            } else {
+                watts = drainWatts(context, millivolts, signed);
+            }
         }
         if (percent < 0) {
             BatteryManager manager = context.getSystemService(BatteryManager.class);
@@ -77,6 +86,12 @@ final class Batteries {
      * number is read as milliamps. Positive means charging on both; anything else counts as none.
      */
     static double chargingWatts(Context context, int millivolts) {
+        double watts = batteryWatts(context, millivolts);
+        return watts > 0.2 && watts < 250 ? watts : 0;
+    }
+
+    /** Signed: positive going into the battery, negative coming out. 0 when unknown. */
+    static double batteryWatts(Context context, int millivolts) {
         BatteryManager manager = context.getSystemService(BatteryManager.class);
         if (manager == null || millivolts <= 0) return 0;
         int raw = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
@@ -87,10 +102,56 @@ final class Batteries {
             micro = true;
             prefs.edit().putBoolean(KEY_MICROAMPS, true).apply();
         }
-        if (raw <= 0) return 0;
         double amps = micro ? raw / 1_000_000.0 : raw / 1_000.0;
-        double watts = amps * millivolts / 1000.0;
-        return watts > 0.2 && watts < 250 ? watts : 0;
+        return amps * millivolts / 1000.0;
+    }
+
+    // Drain: how much charge the battery lost over the last several minutes, from two remembered
+    // readings of its charge counter. One reading of the current is skewed: the phone is awake
+    // (screen on, or syncing) at exactly the moment it's looked at.
+    private static final String KEY_BASE_A_T = "drain_a_t", KEY_BASE_A_C = "drain_a_c";
+    private static final String KEY_BASE_B_T = "drain_b_t", KEY_BASE_B_C = "drain_b_c";
+    private static final long DRAIN_MIN_AGE = 5 * 60_000L;   // shorter spans are too coarse
+    private static final long DRAIN_ROLL = 10 * 60_000L;     // newer baseline replaces the older one
+    private static final long DRAIN_MAX_AGE = 60 * 60_000L;
+
+    static double drainWatts(Context context, int millivolts, double instantSigned) {
+        double instant = -instantSigned > 0.05 && -instantSigned < 100 ? -instantSigned : 0;
+        BatteryManager manager = context.getSystemService(BatteryManager.class);
+        if (manager == null || millivolts <= 0) return instant;
+        long counter = manager.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);   // µAh
+        if (counter <= 0 || counter == Long.MIN_VALUE) return instant;
+
+        long now = System.currentTimeMillis();
+        android.content.SharedPreferences prefs = Reporter.prefs(context);
+        long aT = prefs.getLong(KEY_BASE_A_T, 0), aC = prefs.getLong(KEY_BASE_A_C, 0);
+        long bT = prefs.getLong(KEY_BASE_B_T, 0), bC = prefs.getLong(KEY_BASE_B_C, 0);
+
+        // The oldest baseline that's old enough (and not too old) gives the average.
+        long t0 = 0, c0 = 0;
+        if (aT > 0 && now - aT >= DRAIN_MIN_AGE && now - aT <= DRAIN_MAX_AGE) { t0 = aT; c0 = aC; }
+        else if (bT > 0 && now - bT >= DRAIN_MIN_AGE && now - bT <= DRAIN_MAX_AGE) { t0 = bT; c0 = bC; }
+
+        // Keep two baselines rolling, so there's always one 5–20 minutes old.
+        if (bT == 0 || now - bT > DRAIN_MAX_AGE || counter > bC + 2_000) {   // first run, stale, or it charged
+            prefs.edit().putLong(KEY_BASE_A_T, 0).putLong(KEY_BASE_A_C, 0)
+                    .putLong(KEY_BASE_B_T, now).putLong(KEY_BASE_B_C, counter).apply();
+        } else if (now - bT >= DRAIN_ROLL) {
+            prefs.edit().putLong(KEY_BASE_A_T, bT).putLong(KEY_BASE_A_C, bC)
+                    .putLong(KEY_BASE_B_T, now).putLong(KEY_BASE_B_C, counter).apply();
+        }
+
+        if (t0 > 0 && c0 > counter) {
+            double hours = (now - t0) / 3_600_000.0;
+            double watts = (c0 - counter) / 1_000_000.0 * (millivolts / 1000.0) / hours;
+            if (watts > 0.02 && watts < 100) return watts;
+        }
+        return instant;
+    }
+
+    private static void resetDrainBaseline(Context context) {
+        Reporter.prefs(context).edit().remove(KEY_BASE_A_T).remove(KEY_BASE_A_C)
+                .remove(KEY_BASE_B_T).remove(KEY_BASE_B_C).apply();
     }
 
     /** "18 W", "4.5 W". */

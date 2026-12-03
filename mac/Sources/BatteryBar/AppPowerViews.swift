@@ -1,0 +1,262 @@
+import AppKit
+import SwiftUI
+
+// MARK: - App icons
+
+@MainActor
+enum AppIcons {
+    private static var cache: [String: NSImage] = [:]
+
+    static func icon(for path: String?) -> NSImage? {
+        guard let path, FileManager.default.fileExists(atPath: path) else { return nil }
+        if let cached = cache[path] { return cached }
+        let image = NSWorkspace.shared.icon(forFile: path)
+        cache[path] = image
+        return image
+    }
+}
+
+/// An app's own icon, or a plain glyph for background processes.
+struct AppIconView: View {
+    let path: String?
+    var size: CGFloat = 26
+
+    var body: some View {
+        if let image = AppIcons.icon(for: path) {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: size, height: size)
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.24, style: .continuous).fill(Theme.glyphBackground)
+                Image(systemName: path == nil ? "terminal" : "app.fill")
+                    .font(.system(size: size * 0.48, weight: .medium))
+                    .foregroundColor(Theme.textSecondary)
+            }
+            .frame(width: size, height: size)
+        }
+    }
+}
+
+// MARK: - The alert on the main screen
+
+/// Shown straight under the Mac's battery whenever one app is using a lot of power: no click needed.
+struct HeavyAppCard: View {
+    let heavy: HeavyApp
+    /// Tapping it opens the full per-app list below.
+    let onTap: () -> Void
+    @State private var hovering = false
+
+    private var percentBusy: Int? { heavy.gpuBusy.map { Int(($0 * 100).rounded()) } }
+
+    /// The big number: watts, or the graphics chip's busy share when processor watts are small.
+    private var big: (value: String, unit: String) {
+        if heavy.watts >= 1 || percentBusy == nil {
+            let text = DeviceBattery.wattsText(heavy.watts)
+            let pieces = text.split(separator: " ")
+            return (String(pieces.first ?? ""), "W")
+        }
+        return ("\(percentBusy ?? 0)", "% GPU")
+    }
+
+    private var detail: String {
+        var parts: [String] = []
+        if heavy.onBattery, let share = heavy.drainShare, share >= 0.05 {
+            parts.append("\(Int((share * 100).rounded()))% of your drain")
+        }
+        if heavy.hitsGPU, let percent = percentBusy {
+            parts.append("GPU \(percent)%")
+        }
+        if parts.isEmpty { parts.append("Using a lot of power") }
+        return parts.joined(separator: "  ·  ")
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 5) {
+                    Image(systemName: "flame.fill").font(.system(size: 10, weight: .bold))
+                    Text(heavy.onBattery ? "HEAVY DRAIN" : "HEAVY USE")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .tracking(0.8)
+                    Spacer()
+                }
+                .foregroundColor(Theme.low)
+
+                HStack(spacing: 12) {
+                    AppIconView(path: heavy.path, size: 34)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(heavy.name)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(Theme.textPrimary)
+                            .lineLimit(1)
+                        Text(detail)
+                            .font(.system(size: 11))
+                            .foregroundColor(Theme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    HStack(alignment: .firstTextBaseline, spacing: 1) {
+                        Text(big.value)
+                            .font(.system(size: 26, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundColor(Theme.low)
+                        Text(big.unit)
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundColor(Theme.textSecondary)
+                    }
+                }
+            }
+            .padding(12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(hovering ? Theme.cardHover : Theme.card)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Theme.low.opacity(0.45), lineWidth: 1)
+        )
+        .onHover { hovering = $0 }
+        .help("Click to see how much power every app is using")
+    }
+}
+
+// MARK: - The list
+
+struct PowerByAppSection: View {
+    let power: AppPowerSnapshot
+    @Binding var collapsed: Bool
+
+    private static let maxRows = 6
+
+    private var listed: [AppEntry] {
+        power.apps.filter { $0.watts >= 0.1 || $0.gpuBusy >= 0.15 }
+    }
+
+    private var summary: Text? {
+        guard let top = listed.first else { return nil }
+        return Text("\(top.name.prefix(16)) · \(Self.wattsLabel(top.watts))")
+    }
+
+    var body: some View {
+        if power.available {
+            DeviceSection(title: "Power by app", collapsed: $collapsed, collapsedSummary: summary) {
+                card
+            }
+        }
+    }
+
+    private var card: some View {
+        let shown = Array(listed.prefix(Self.maxRows))
+        let rest = Array(listed.dropFirst(Self.maxRows))
+        return VStack(alignment: .leading, spacing: 11) {
+            if shown.isEmpty {
+                Text("Nothing is using much power right now")
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.textTertiary)
+            }
+            ForEach(shown) { app in
+                AppPowerRow(app: app, subtitle: subtitle(for: app))
+            }
+            if !rest.isEmpty {
+                HStack {
+                    Text("\(rest.count) more")
+                    Spacer()
+                    Text(Self.wattsLabel(rest.reduce(0) { $0 + $1.watts }))
+                        .monospacedDigit()
+                }
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundColor(Theme.textTertiary)
+                .padding(.leading, 36)
+            }
+            if let other = power.everythingElseWatts, other >= 0.5 {
+                Divider().overlay(Theme.cardBorder)
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.glyphBackground)
+                        Image(systemName: "display")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(Theme.textSecondary)
+                    }
+                    .frame(width: 26, height: 26)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Screen & everything else")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(Theme.textSecondary)
+                        Text("Display, graphics, memory, system")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(Theme.textTertiary)
+                    }
+                    Spacer(minLength: 6)
+                    Text(Self.wattsLabel(other))
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundColor(Theme.textSecondary)
+                }
+            }
+            Text(footnote)
+                .font(.system(size: 10))
+                .foregroundColor(Theme.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardBackground()
+    }
+
+    private var footnote: String {
+        var text = "Processor energy macOS measures for each app and its helpers, over the last few minutes."
+        if power.onBattery, let since = power.since {
+            text += " Battery % counts since \(TimeText.clock(since))."
+        }
+        return text
+    }
+
+    private func subtitle(for app: AppEntry) -> String? {
+        var parts: [String] = []
+        if power.onBattery, power.since != nil, let capacity = power.batteryWh, capacity > 0, app.usedWh > 0 {
+            let percent = app.usedWh / capacity * 100
+            parts.append((percent < 1 ? "<1%" : "\(Int(percent.rounded()))%") + " of battery")
+        }
+        if app.gpuBusy >= 0.15 { parts.append("GPU \(Int((app.gpuBusy * 100).rounded()))%") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    static func wattsLabel(_ watts: Double) -> String {
+        watts < 0.1 ? "<0.1 W" : DeviceBattery.wattsText(watts)
+    }
+}
+
+struct AppPowerRow: View {
+    let app: AppEntry
+    let subtitle: String?
+
+    private var heavy: Bool { app.watts >= AppPowerTracker.heavyEnterWatts }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            AppIconView(path: app.path, size: 26)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(app.name)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(Theme.textPrimary)
+                    .lineLimit(1)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(Theme.textSecondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 6)
+            Text(PowerByAppSection.wattsLabel(app.watts))
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(heavy ? Theme.low : app.watts < 0.1 ? Theme.textTertiary : Theme.textPrimary)
+        }
+    }
+}

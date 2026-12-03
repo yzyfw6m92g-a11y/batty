@@ -54,13 +54,19 @@ struct DeviceBattery: Identifiable, Hashable, Codable {
     var isPluggedIn: Bool = false
     var note: String? = nil
     var updatedAt: Date = Date()
-    /// Power going into the battery when it was read, in watts (Mac, phones, tablets; nil for
-    /// accessories, and when not charging).
+    /// Power through the battery when it was read, in watts (Mac, phones, tablets; nil for
+    /// accessories). Charging: going in. Not charging: the drain, what the device is using.
     var watts: Double? = nil
 
     /// "18 W" while charging, otherwise nil.
     var chargingWatts: String? {
         guard isCharging, let watts, watts > 0 else { return nil }
+        return Self.wattsText(watts)
+    }
+
+    /// "8.4 W" while running on battery (what the device is using), otherwise nil.
+    var drainWattsText: String? {
+        guard !isCharging, let watts, watts > 0 else { return nil }
         return Self.wattsText(watts)
     }
 
@@ -162,8 +168,32 @@ struct WireDevice: Codable {
     let percent: Int
     let charging: Bool
     let detail: String?
-    /// Watts going into its battery, while charging.
+    /// Watts going into its battery while charging, or the drain while it runs on battery.
     var watts: Double? = nil
+}
+
+/// The Mac's own power picture, for the phone's screen.
+struct WireApp: Codable {
+    let name: String
+    let watts: Double
+    /// Graphics-chip busy share, percent (nil when negligible).
+    var gpu: Int? = nil
+}
+
+struct WireHeavy: Codable {
+    let name: String
+    let watts: Double
+    var gpu: Int? = nil
+    /// Share of the Mac's drain, percent (on battery).
+    var share: Int? = nil
+    let onBattery: Bool
+}
+
+struct WirePower: Codable {
+    var systemWatts: Double? = nil
+    var onBattery: Bool
+    var apps: [WireApp] = []
+    var heavy: WireHeavy? = nil
 }
 
 struct WireStatus: Codable {
@@ -185,6 +215,8 @@ struct WireStatus: Codable {
     var hidden: [String]? = nil
     /// The newest Android build this Mac offers (GET /apk), so phones can update themselves.
     var android: WireAndroid? = nil
+    /// Which apps are using the Mac's power right now.
+    var power: WirePower? = nil
 }
 
 struct WirePhone: Codable {
