@@ -27,6 +27,10 @@ final class PhoneServer {
     var onRefresh: (() -> Void)?
     /// `GET /apk`: the Android build on offer (nil: nothing published).
     var onAPK: (() -> Data?)?
+    /// The desktop widget fetched /status (it says so in a header): proof that it's being reloaded.
+    var onWidgetFetch: (() -> Void)?
+    /// `POST /widget/reload` from this Mac only: asks WidgetKit to reload the widget now (for tests).
+    var onWidgetReload: (() -> Void)?
 
     private var listener: NWListener?
     /// Connections that arrived but haven't sent a full request yet (dropped after 15 s).
@@ -197,7 +201,12 @@ final class PhoneServer {
             body = onReport?(request.body, remoteToken == nil && Self.isTailscale(connection.endpoint)) ?? Data("{}".utf8)
         case ("GET", "/status"):
             status = "200 OK"
+            if request.fromWidget { onWidgetFetch?() }
             body = onStatus?() ?? Data("{}".utf8)
+        case ("POST", "/widget/reload") where Self.isLoopback(connection.endpoint):
+            onWidgetReload?()
+            status = "200 OK"
+            body = Data(#"{"ok":true}"#.utf8)
         case ("GET", "/apk"):
             guard let apk = onAPK?() else {
                 return send(status: "404 Not Found", body: Data("{}".utf8), on: connection)
@@ -243,6 +252,8 @@ private struct HTTPRequest {
     let bearer: String?
     /// "?hold=N" on /wait.
     let holdSeconds: Double?
+    /// "X-Batty-Widget: 1": the request comes from the desktop widget.
+    let fromWidget: Bool
 
     init?(_ data: Data) {
         guard let headerEnd = data.range(of: Data("\r\n\r\n".utf8)) else { return nil }
@@ -253,6 +264,7 @@ private struct HTTPRequest {
 
         var contentLength = 0
         var bearer: String?
+        var fromWidget = false
         for line in lines.dropFirst() {
             let pieces = line.split(separator: ":", maxSplits: 1)
             guard pieces.count == 2 else { continue }
@@ -261,10 +273,12 @@ private struct HTTPRequest {
             // Clamped: a negative length used to crash the app when the body was sliced.
             case "content-length": contentLength = min(max(Int(value) ?? 0, 0), 1_000_000)
             case "authorization" where value.hasPrefix("Bearer "): bearer = String(value.dropFirst(7))
+            case "x-batty-widget": fromWidget = value == "1"
             default: break
             }
         }
         self.bearer = bearer
+        self.fromWidget = fromWidget
 
         let bodyStart = headerEnd.upperBound
         guard data.count - bodyStart >= contentLength else { return nil }

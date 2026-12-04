@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         server.onReport = { body, viaTailscale in MainActor.assumeIsolated { store.handleReport(body, viaTailscale: viaTailscale) } }
         server.onStatus = { MainActor.assumeIsolated { store.statusJSON() } }
         server.onRefresh = { Task { @MainActor in await store.refresh() } }
+        server.onWidgetFetch = { MainActor.assumeIsolated { store.widgetHealth.noteFetch() } }
+        server.onWidgetReload = { Task { @MainActor in store.reloadWidgetNow() } }
         server.onAPK = { MainActor.assumeIsolated { AndroidRelease.apk() } }
         let remote = self.remoteServer
         remote.onReport = server.onReport
@@ -125,6 +127,11 @@ func renderIcons(to path: String) {
 }
 
 let arguments = CommandLine.arguments
+if arguments.contains("--repair-widget") {
+    // Re-register this copy of Batty with macOS (the same repair the app does by itself).
+    for line in WidgetHealth.reRegister() { print(line) }
+    exit(0)
+}
 if arguments.contains("--selftest-power") {
     exit(PowerSelfTest.run(live: arguments.contains("--live")))
 }

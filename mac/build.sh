@@ -43,6 +43,13 @@ codesign --force --sign - --entitlements Widget/Widget.entitlements "$APPEX"
 
 codesign --force --sign - "$APP"
 
+# macOS's app registry (LaunchServices) notices app bundles wherever they appear, so the build
+# output becomes a second "Batty" next to the installed one. Two copies with the same identifier
+# but different builds are one way WidgetKit loses track of the desktop widget: keep the registry
+# to the installed copy only.
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+"$LSREGISTER" -u "$(pwd)/$APP" 2>/dev/null || true
+
 echo "Built $(pwd)/$APP"
 
 if [ "$MODE" = "--dmg" ]; then
@@ -57,10 +64,16 @@ if [ "$MODE" = "--dmg" ]; then
 elif [ "$MODE" = "--install" ]; then
     # Put it in /Applications and run it from there (the copy "Open at Login" points to).
     pkill -x Batty 2>/dev/null || true
+    pkill -f 'BatteryWidget.appex' 2>/dev/null || true     # the old widget process
     rm -rf "/Applications/$APP"
     cp -R "$APP" "/Applications/$APP"
-    open "/Applications/$APP"
+    # A new build number in the same place isn't noticed by macOS on its own: WidgetKit then
+    # refuses every widget reload ("Bundle version did not match") and the desktop widget goes
+    # stale for good. Registering the installed copy afresh fixes that.
+    "$LSREGISTER" -u "$(pwd)/$APP" 2>/dev/null || true
+    "$LSREGISTER" -f -R -trusted "/Applications/$APP"
     pluginkit -a "/Applications/$APP/Contents/PlugIns/BatteryWidget.appex" 2>/dev/null || true
+    open "/Applications/$APP"
     echo "Installed to /Applications/$APP and launched"
 else
     echo "Open it with: open \"$(pwd)/$APP\"   (or ./build.sh --install)"

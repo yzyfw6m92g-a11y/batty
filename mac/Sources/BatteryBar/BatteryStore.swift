@@ -53,7 +53,12 @@ final class BatteryStore: ObservableObject {
             .compactMap(\.primaryPercent).min()
     }
 
+    /// Keeps the desktop widget reloading, and repairs it if macOS stops (see WidgetHealth.swift).
+    let widgetHealth = WidgetHealth()
+
     func start() {
+        widgetHealth.reload = { [weak self] in self?.reloadWidgetNow() }
+        widgetHealth.tidyAtLaunch()
         appPower.start()
         refreshPowerSources()
         Task { await refresh() }
@@ -91,8 +96,11 @@ final class BatteryStore: ObservableObject {
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
+                self?.widgetHealth.noteWake()
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
                 await self?.refresh()
+                // The widget missed everything that happened while the Mac slept.
+                self?.reloadWidgetNow()
             }
         }
     }
@@ -170,20 +178,34 @@ final class BatteryStore: ObservableObject {
     private var widgetSignature = ""
     private var widgetReloadPending = false
 
-    /// Tells the desktop widget to re-read, only when a shown number actually changed, and at
-    /// most once a minute (WidgetKit rations reloads).
+    /// Nearly out of battery: the one time the widget may lag (see WidgetPolicy).
+    private var widgetLimited: Bool {
+        WidgetPolicy.isSuperLimited(percent: mac?.primaryPercent,
+                                    onBattery: mac.map { !$0.isCharging && !$0.isPluggedIn } ?? false)
+    }
+
+    /// Tells the desktop widget to re-read as soon as something it shows has changed: within
+    /// seconds, and a burst of changes counts as one reload.
     private func reloadWidgetIfChanged() {
+        // Everything the widget draws: names, levels, charging (with its watts, to the nearest 2 W)
+        // and which phones are out of date.
         let shown = ([mac].compactMap { $0 } + macAccessories + phones.flatMap(\.devices))
-            .map { "\($0.name)\($0.primaryPercent ?? -1)\($0.isCharging)" }
+            .map { "\($0.name)\($0.primaryPercent ?? -1)\($0.isCharging)\($0.isCharging ? Int(($0.watts ?? 0) / 2) : 0)" }
             .joined(separator: "|") + phones.map { $0.isStale ? "s" : "f" }.joined()
         guard shown != widgetSignature else { return }
         widgetSignature = shown
-        guard !widgetReloadPending else { return }
+        guard !widgetReloadPending else { return }   // the one already queued reads the latest
         widgetReloadPending = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + WidgetPolicy.reloadDelay(limited: widgetLimited)) { [weak self] in
             self?.widgetReloadPending = false
-            WidgetCenter.shared.reloadAllTimelines()
+            self?.reloadWidgetNow()
         }
+    }
+
+    /// Asks WidgetKit to reload the widget now, and watches that it really does.
+    func reloadWidgetNow() {
+        widgetHealth.willReload()
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     // MARK: - Phones
@@ -281,6 +303,7 @@ final class BatteryStore: ObservableObject {
         if !custom.hidden.isEmpty { status.hidden = custom.hidden.sorted() }
         status.android = AndroidRelease.current()
         status.power = powerWire()
+        status.widgetRefreshSeconds = WidgetPolicy.fallbackSeconds(limited: widgetLimited)
         return (try? JSONEncoder().encode(status)) ?? Data("{}".utf8)
     }
 

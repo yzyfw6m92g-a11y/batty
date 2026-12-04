@@ -235,6 +235,9 @@ struct WireStatus: Codable {
     var android: WireAndroid? = nil
     /// Which apps are using the Mac's power right now.
     var power: WirePower? = nil
+    /// How soon the desktop widget should ask again (it also reloads when told). Longer only when
+    /// the Mac is nearly out of battery.
+    var widgetRefreshSeconds: Int? = nil
 }
 
 struct WirePhone: Codable {

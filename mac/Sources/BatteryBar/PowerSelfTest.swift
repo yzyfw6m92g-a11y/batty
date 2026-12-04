@@ -168,6 +168,19 @@ enum PowerSelfTest {
         check(PowerScanner.pid(fromCreator: "pid 407, WindowServer") == 407, "graphics client names give the pid")
         check(PowerScanner.pid(fromCreator: "something else") == nil, "…and junk gives none")
 
+        // 11. The desktop widget stays current; it may only lag when the Mac is nearly out of battery.
+        check(!WidgetPolicy.isSuperLimited(percent: 84, onBattery: true), "widget: a healthy battery is never limited")
+        check(!WidgetPolicy.isSuperLimited(percent: 5, onBattery: false), "widget: charging is never limited, even at 5%")
+        check(!WidgetPolicy.isSuperLimited(percent: 11, onBattery: true), "widget: 11% on battery is still fully current")
+        check(WidgetPolicy.isSuperLimited(percent: 10, onBattery: true), "widget: 10% on battery is limited")
+        check(WidgetPolicy.isSuperLimited(percent: 3, onBattery: true), "widget: 3% on battery is limited")
+        check(!WidgetPolicy.isSuperLimited(percent: nil, onBattery: true), "widget: an unknown level is never limited")
+        check(WidgetPolicy.reloadDelay(limited: false) <= 15, "widget: a change reaches it within 15 seconds")
+        check(WidgetPolicy.fallbackSeconds(limited: false) <= 300, "widget: it asks again within 5 minutes anyway")
+        check(WidgetPolicy.reloadDelay(limited: true) > WidgetPolicy.reloadDelay(limited: false)
+              && WidgetPolicy.fallbackSeconds(limited: true) > WidgetPolicy.fallbackSeconds(limited: false),
+              "widget: limited mode really is slower")
+
         if live { runLive() }
         print(failures == 0 ? "\nall passed" : "\n\(failures) FAILED")
         return failures == 0 ? 0 : 1

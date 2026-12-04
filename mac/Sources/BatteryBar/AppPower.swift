@@ -494,7 +494,7 @@ final class AppPowerMonitor: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.tracker.ingest(reading, selfID: self.selfID)
-                for message in self.tracker.takeRejections() { NSLog("Batty: %@", message) }
+                for message in self.tracker.takeRejections() { Diagnostics.log(message) }
                 if self.tracker.snapshot != self.snapshot { self.snapshot = self.tracker.snapshot }
             }
         }

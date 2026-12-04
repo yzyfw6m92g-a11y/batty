@@ -29,9 +29,12 @@ private struct WireStatus: Codable {
     let labels: [String: String]?
     let orders: [String: [String]]?
     let hidden: [String]?
+    /// How soon to ask again when nothing tells us to sooner (the app lengthens it only when the Mac
+    /// is nearly out of battery).
+    let widgetRefreshSeconds: Int?
 }
 
-struct Row: Identifiable, Hashable {
+struct Row: Identifiable, Hashable, Codable {
     let id: Int
     let name: String
     let kind: String
@@ -74,14 +77,54 @@ struct Entry: TimelineEntry {
 enum Source {
     static let staleAfter: TimeInterval = 40 * 60
 
-    static func load() async -> [Row] {
-        if let rows = await fromApp(), !rows.isEmpty { return rows }
-        return ownBattery().map { [$0] } ?? []
+    struct Loaded {
+        var rows: [Row]
+        /// When to come back if nothing asks sooner.
+        var refreshSeconds: Int
     }
 
-    private static func fromApp() async -> [Row]? {
+    private static let cacheKey = "lastRows"
+
+    static func load() async -> Loaded {
+        // The app is on this Mac and normally answers at once; a couple of quick retries cover a
+        // moment when it is busy.
+        for attempt in 0..<3 {
+            if let (rows, refresh) = await fromApp(), !rows.isEmpty {
+                remember(rows)
+                return Loaded(rows: rows, refreshSeconds: refresh ?? 300)
+            }
+            if attempt < 2 { try? await Task.sleep(nanoseconds: 700_000_000) }
+        }
+        // The app isn't answering (quitting, restarting, updating). Keep showing what was last known,
+        // dimmed as out of date, with this Mac read straight from the system, and try again soon.
+        var rows = remembered().map { Row(id: $0.id, name: $0.name, kind: $0.kind, percent: $0.percent,
+                                          charging: $0.charging, stale: true, watts: nil) }
+        if let own = ownBattery() {
+            if let i = rows.firstIndex(where: { $0.kind == "mac" }) {
+                rows[i] = Row(id: rows[i].id, name: rows[i].name, kind: "mac", percent: own.percent,
+                              charging: own.charging, stale: false)
+            } else {
+                rows.insert(own, at: 0)
+            }
+        }
+        return Loaded(rows: rows, refreshSeconds: 120)
+    }
+
+    private static func remember(_ rows: [Row]) {
+        if let data = try? JSONEncoder().encode(rows) { UserDefaults.standard.set(data, forKey: cacheKey) }
+    }
+
+    private static func remembered() -> [Row] {
+        guard let data = UserDefaults.standard.data(forKey: cacheKey),
+              let rows = try? JSONDecoder().decode([Row].self, from: data) else { return [] }
+        return rows
+    }
+
+    private static func fromApp() async -> ([Row], Int?)? {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:47821/status")!)
-        request.timeoutInterval = 3
+        request.timeoutInterval = 2
+        // Tells the app this is the widget fetching: its proof that macOS is reloading the widget.
+        request.setValue("1", forHTTPHeaderField: "X-Batty-Widget")
         guard let (data, _) = try? await URLSession.shared.data(for: request),
               let status = try? JSONDecoder().decode(WireStatus.self, from: data) else { return nil }
         var rows: [Row] = []
@@ -111,7 +154,7 @@ enum Source {
             let stale = now - phone.updatedAt > staleAfter * 1000
             sorted(phone.devices, "phone:\(phone.deviceId)") { key($0.name) }.forEach { add($0, stale: stale) }
         }
-        return rows
+        return (rows, status.widgetRefreshSeconds)
     }
 
     /// The Mac's internal battery straight from IOPowerSources.
@@ -149,14 +192,16 @@ struct Provider: TimelineProvider {
 
     func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) {
         if context.isPreview { return completion(placeholder(in: context)) }
-        Task { completion(Entry(date: .now, rows: await Source.load())) }
+        Task { completion(Entry(date: .now, rows: await Source.load().rows)) }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
         Task {
-            let entry = Entry(date: .now, rows: await Source.load())
-            // The app also asks WidgetKit to reload whenever a number changes.
-            completion(Timeline(entries: [entry], policy: .after(.now.addingTimeInterval(15 * 60))))
+            let loaded = await Source.load()
+            let entry = Entry(date: .now, rows: loaded.rows)
+            // The app also asks WidgetKit to reload the moment something visible changes; this is the
+            // safety net (5 minutes normally; longer only when the Mac is nearly out of battery).
+            completion(Timeline(entries: [entry], policy: .after(.now.addingTimeInterval(TimeInterval(loaded.refreshSeconds)))))
         }
     }
 }
