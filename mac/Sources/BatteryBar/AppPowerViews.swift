@@ -173,29 +173,12 @@ struct PowerByAppSection: View {
                 .foregroundColor(Theme.textTertiary)
                 .padding(.leading, 36)
             }
-            if let other = power.everythingElseWatts, other >= 0.5 {
+            let rows = restRows
+            if !rows.isEmpty {
                 Divider().overlay(Theme.cardBorder)
-                HStack(spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.glyphBackground)
-                        Image(systemName: "display")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(Theme.textSecondary)
-                    }
-                    .frame(width: 26, height: 26)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Screen & everything else")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(Theme.textSecondary)
-                        Text("Display, graphics, memory, system")
-                            .font(.system(size: 10.5))
-                            .foregroundColor(Theme.textTertiary)
-                    }
-                    Spacer(minLength: 6)
-                    Text(Self.wattsLabel(other))
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundColor(Theme.textSecondary)
+                ForEach(rows, id: \.title) { row in
+                    PowerRestRow(symbol: row.symbol, title: row.title, subtitle: row.subtitle,
+                                 watts: Self.wattsLabel(row.watts))
                 }
             }
             Text(footnote)
@@ -208,8 +191,27 @@ struct PowerByAppSection: View {
         .cardBackground()
     }
 
+    /// Where the rest of the Mac's power goes, from the chip's counters and the battery gauge. Each
+    /// row appears only when it is a real amount (and known).
+    private var restRows: [(symbol: String, title: String, subtitle: String, watts: Double)] {
+        var rows: [(symbol: String, title: String, subtitle: String, watts: Double)] = []
+        if let background = power.backgroundWatts, background >= 0.1 {
+            rows.append(("gearshape", "macOS & system services", "Processor time no app owns", background))
+        }
+        if let chip = power.graphicsAndMemoryWatts, chip >= 0.1 {
+            rows.append(("memorychip", "Graphics & memory", "GPU, neural engine and memory", chip))
+        }
+        if let other = power.everythingElseWatts, other >= 0.5 {
+            rows.append(("display", "Screen & everything else",
+                         power.chip == nil ? "Display, graphics, system" : "Display, storage and ports",
+                         other))
+        }
+        return rows
+    }
+
     private var footnote: String {
-        var text = "Processor energy macOS measures for each app and its helpers, over the last few minutes."
+        var text = "Apps: processor energy macOS measures for each app and its helpers, over the last few minutes."
+        if power.chip != nil { text += " The rest comes from the chip's own counters and the battery gauge." }
         if power.onBattery, let since = power.since {
             text += " Battery % counts since \(TimeText.clock(since))."
         }
@@ -219,8 +221,9 @@ struct PowerByAppSection: View {
     private func subtitle(for app: AppEntry) -> String? {
         var parts: [String] = []
         if power.onBattery, power.since != nil, let capacity = power.batteryWh, capacity > 0, app.usedWh > 0 {
+            // Under 1% says nothing a row's watts don't (and every idle app would carry it).
             let percent = app.usedWh / capacity * 100
-            parts.append((percent < 1 ? "<1%" : "\(Int(percent.rounded()))%") + " of battery")
+            if percent >= 1 { parts.append("\(Int(percent.rounded()))% of battery") }
         }
         if app.gpuBusy >= 0.15 { parts.append("GPU \(Int((app.gpuBusy * 100).rounded()))%") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -228,6 +231,40 @@ struct PowerByAppSection: View {
 
     static func wattsLabel(_ watts: Double) -> String {
         watts < 0.1 ? "<0.1 W" : DeviceBattery.wattsText(watts)
+    }
+}
+
+/// One line of "where the rest goes": an icon, what it is, and its watts. Quieter than an app row.
+struct PowerRestRow: View {
+    let symbol: String
+    let title: String
+    let subtitle: String
+    let watts: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.glyphBackground)
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(Theme.textSecondary)
+            }
+            .frame(width: 26, height: 26)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(Theme.textSecondary)
+                Text(subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.textTertiary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            Text(watts)
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(Theme.textSecondary)
+        }
     }
 }
 

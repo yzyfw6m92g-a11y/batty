@@ -19,7 +19,8 @@ enum PowerSelfTest {
     private static func reading(at seconds: Double, joules: [pid_t: Double], gpu: [pid_t: Double] = [:],
                                 gpuUtilization: Int? = nil, systemMilliwatts: Double = 15_000,
                                 onBattery: Bool = true, quit: [pid_t] = [],
-                                accumulator: UInt64? = nil, loadNowWatts: Double? = nil) -> PowerReading {
+                                accumulator: UInt64? = nil, loadNowWatts: Double? = nil,
+                                gaugeKnown: Bool = true, chip: ChipEnergy? = nil) -> PowerReading {
         let samples = Int(seconds / 15)   // the gauge ticks about every 15 s
         var groups: [pid_t: AppGroup] = [1: appA, 2: appB, 3: me]
         quit.forEach { groups[$0] = nil }   // a process that's no longer running
@@ -28,12 +29,13 @@ enum PowerSelfTest {
             energyNJ: joules.filter { !quit.contains($0.key) }.mapValues { UInt64(min($0 * 1e9, 1.8e19)) },
             gpuNS: gpu.mapValues { UInt64(min($0 * 1e9, 1.8e19)) },
             gpuUtilization: gpuUtilization,
-            loadAccumulator: accumulator ?? UInt64(systemMilliwatts * Double(samples)),
-            loadCount: UInt64(samples),
-            loadNowWatts: loadNowWatts ?? systemMilliwatts / 1000,
+            loadAccumulator: gaugeKnown ? (accumulator ?? UInt64(systemMilliwatts * Double(samples))) : nil,
+            loadCount: gaugeKnown ? UInt64(samples) : nil,
+            loadNowWatts: gaugeKnown ? (loadNowWatts ?? systemMilliwatts / 1000) : nil,
             onBattery: onBattery,
             batteryWh: 80,
-            groups: groups
+            groups: groups,
+            chip: chip
         )
     }
 
@@ -181,6 +183,90 @@ enum PowerSelfTest {
               && WidgetPolicy.fallbackSeconds(limited: true) > WidgetPolicy.fallbackSeconds(limited: false),
               "widget: limited mode really is slower")
 
+        // 12. Plugged in, the gauge's "load" counts the power going into the battery too: a Mac using about
+        //     15 W while charging at 38 W read 80 W on a 73 W adapter. No figure beats a wrong one.
+        check(AppPowerTracker.wholeMacWatts(onBattery: true, loadMilliwatts: 18_082, adapterMilliwatts: 0,
+                                            batteryMilliamps: -1491) == 18.082, "on battery: the gauge's load is the Mac's draw")
+        check(AppPowerTracker.wholeMacWatts(onBattery: false, loadMilliwatts: 80_657, adapterMilliwatts: 53_753,
+                                            batteryMilliamps: 3035) == nil, "plugged in and charging: no whole-Mac figure")
+        check(AppPowerTracker.wholeMacWatts(onBattery: false, loadMilliwatts: 12_300, adapterMilliwatts: 12_400,
+                                            batteryMilliamps: 20) == 12.4, "plugged in, battery idle: the adapter's output is the draw")
+        check(AppPowerTracker.wholeMacWatts(onBattery: false, loadMilliwatts: 12_300, adapterMilliwatts: 12_400,
+                                            batteryMilliamps: nil) == nil, "plugged in, battery current unknown: no figure")
+        check(AppPowerTracker.wholeMacWatts(onBattery: false, loadMilliwatts: 1, adapterMilliwatts: 9_000_000,
+                                            batteryMilliamps: 0) == nil, "plugged in: an impossible adapter figure is dropped")
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0], onBattery: false, gaugeKnown: false))
+        tracker.ingest(reading(at: 60, joules: [1: 180], onBattery: false, gaugeKnown: false))
+        check(tracker.snapshot.systemWatts == nil && tracker.snapshot.everythingElseWatts == nil,
+              "charging: no system figure, so no 'everything else' row")
+        check(abs((tracker.snapshot.apps.first?.watts ?? 0) - 3.0) < 0.01, "charging: the apps are still measured (3 W)")
+        //     Unplugging: the gauge lags the change, so for a minute no figure is used; then the instant load
+        //     (the earlier reading had no gauge counters) and later the counters take over.
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0], onBattery: false, gaugeKnown: false))
+        tracker.ingest(reading(at: 60, joules: [1: 60], systemMilliwatts: 15_000))
+        check(tracker.snapshot.systemWatts == nil, "just unplugged: no system figure yet (the gauge hasn't caught up)")
+        tracker.ingest(reading(at: 120, joules: [1: 120], systemMilliwatts: 15_000))
+        check(tracker.snapshot.systemWatts == nil, "unplugged a minute ago: still waiting for a window that starts after it settled")
+        tracker.ingest(reading(at: 180, joules: [1: 180], systemMilliwatts: 15_000))
+        check(abs((tracker.snapshot.systemWatts ?? 0) - 15.0) < 0.1, "settled: the system figure is back (15 W)")
+
+        //     The gauge lags a plug or unplug: right after one, its numbers aren't used. (A Mac using 13 W
+        //     read 31 W moments after being unplugged.)
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0], systemMilliwatts: 15_000))
+        tracker.ingest(reading(at: 60, joules: [1: 60], systemMilliwatts: 15_000))
+        tracker.ingest(reading(at: 120, joules: [1: 120], onBattery: false, gaugeKnown: false))
+        tracker.ingest(reading(at: 135, joules: [1: 135], loadNowWatts: 31.0))        // unplugged; the gauge still shows the charger's era
+        check(abs((tracker.snapshot.systemWatts ?? 0) - 15.0) < 0.2, "unplugging: the gauge's first reading afterwards (31 W) isn't used")
+        tracker.ingest(reading(at: 195, joules: [1: 195], loadNowWatts: 31.0))        // window starts at 135, inside the settling time
+        check(abs((tracker.snapshot.systemWatts ?? 0) - 15.0) < 0.2, "unplugging: nor the window that starts inside the settling time")
+        tracker.ingest(reading(at: 255, joules: [1: 255], accumulator: 247_000, loadNowWatts: 13.0))   // starts at 195 (135 + 60): trusted again
+        check((tracker.snapshot.systemWatts ?? 0) < 15.0, "unplugging: once settled, the new readings count again")
+
+        // 13. The chip's own counters split the rest of the Mac's draw into measured parts.
+        func chipAt(_ cpu: Double, _ gpu: Double, _ neural: Double, _ memory: Double) -> ChipEnergy {
+            ChipEnergy(cpu: cpu, gpu: gpu, neural: neural, memory: memory)
+        }
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0, 2: 0], chip: chipAt(1000, 500, 20, 300)))
+        tracker.ingest(reading(at: 60, joules: [1: 180, 2: 30], chip: chipAt(1240, 530, 20, 360)))   // chip: CPU 4 W, GPU 0.5 W, memory 1 W
+        snap = tracker.snapshot
+        check(abs((snap.chip?.cpu ?? 0) - 4.0) < 0.01 && abs((snap.chip?.gpu ?? 0) - 0.5) < 0.01
+              && abs((snap.chip?.memory ?? 0) - 1.0) < 0.01, "chip: watts are each counter's increase over the window")
+        check(abs((snap.backgroundWatts ?? 0) - 0.5) < 0.02, "chip: processor 4 W minus apps 3.5 W is 0.5 W of macOS and services")
+        check(abs((snap.graphicsAndMemoryWatts ?? 0) - 1.5) < 0.02, "chip: graphics and memory are 1.5 W")
+        check(abs((snap.everythingElseWatts ?? 0) - 9.5) < 0.2, "chip: screen and the rest is 15 - 4 - 1.5 = 9.5 W")
+        //     More app energy than the chip counted (the two clocks differ a little): background is 0, never negative.
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0], chip: chipAt(1000, 500, 20, 300)))
+        tracker.ingest(reading(at: 60, joules: [1: 240], chip: chipAt(1180, 500, 20, 300)))           // apps 4 W, chip CPU 3 W
+        check((tracker.snapshot.backgroundWatts ?? -1) == 0, "chip: background never goes negative")
+        check(abs((tracker.snapshot.everythingElseWatts ?? 0) - 11.0) < 0.2, "chip: the apps' 4 W are what's subtracted then")
+        //     Counters that go backwards or imply an absurd power are dropped, and the lump comes back.
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0, 2: 0], chip: chipAt(1000, 500, 20, 300)))
+        tracker.ingest(reading(at: 60, joules: [1: 180, 2: 30], chip: chipAt(900, 530, 20, 360)))
+        check(tracker.snapshot.chip == nil && abs((tracker.snapshot.everythingElseWatts ?? 0) - 11.5) < 0.2,
+              "chip: a counter that went backwards is ignored; 'everything else' is system minus apps again")
+        check(tracker.takeRejections().count == 1, "chip: and it's logged")
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0], chip: chipAt(1000, 500, 20, 300)))
+        tracker.ingest(reading(at: 60, joules: [1: 60], chip: chipAt(1e15, 500, 20, 300)))
+        check(tracker.snapshot.chip == nil, "chip: an impossible increase is ignored")
+        //     Which IOReport channels count, and in what unit.
+        check(ChipMeter.part(ofChannel: "CPU Energy") == .cpu && ChipMeter.part(ofChannel: "DIE_1_CPU Energy") == .cpu, "channels: CPU Energy (also per die)")
+        check(ChipMeter.part(ofChannel: "GPU Energy") == .gpu, "channels: GPU Energy")
+        check(ChipMeter.part(ofChannel: "ANE0") == .neural && ChipMeter.part(ofChannel: "DRAM0") == .memory
+              && ChipMeter.part(ofChannel: "AMCC0") == .memory && ChipMeter.part(ofChannel: "DCS0") == .memory,
+              "channels: neural engine and memory parts")
+        check(ChipMeter.part(ofChannel: "PACC1_CPU") == nil && ChipMeter.part(ofChannel: "GPU0") == nil
+              && ChipMeter.part(ofChannel: "PCIe Port 0 Energy") == nil && ChipMeter.part(ofChannel: "EACC_CPU0") == nil,
+              "channels: per-core parts (already in the totals) and PCIe are not added again")
+        check(ChipMeter.joules(perUnit: "mJ") == 1e-3 && ChipMeter.joules(perUnit: "nJ") == 1e-9
+              && ChipMeter.joules(perUnit: "bananas") == nil, "channels: known units convert, unknown ones are skipped")
+
         if live { runLive() }
         print(failures == 0 ? "\nall passed" : "\n\(failures) FAILED")
         return failures == 0 ? 0 : 1
@@ -200,6 +286,14 @@ enum PowerSelfTest {
                      snap.onBattery ? "yes" : "no"))
         for app in snap.apps.prefix(8) {
             print(String(format: "  %6.2f W  gpu %3.0f%%  %@", app.watts, app.gpuBusy * 100, app.name))
+        }
+        if let chip = snap.chip {
+            print(String(format: "chip: processor %.2f W, graphics %.2f W, neural %.2f W, memory %.2f W", chip.cpu, chip.gpu, chip.neural, chip.memory))
+            print(String(format: "  -> macOS & services %.2f W, graphics & memory %.2f W, screen & everything else %@",
+                         snap.backgroundWatts ?? 0, snap.graphicsAndMemoryWatts ?? 0,
+                         snap.everythingElseWatts.map { String(format: "%.1f W", $0) } ?? "(none)"))
+        } else {
+            print("chip counters: not available")
         }
         if let heavy = snap.heavy { print("HEAVY: \(heavy.name) \(String(format: "%.1f W", heavy.watts))") }
         if let wh = snap.batteryWh { print(String(format: "battery holds %.1f Wh", wh)) }

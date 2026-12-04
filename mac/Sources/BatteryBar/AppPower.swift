@@ -49,11 +49,27 @@ struct AppPowerSnapshot: Equatable {
     var heavy: HeavyApp?
     /// False where macOS gives no per-app energy (Intel Macs).
     var available = false
+    /// What the chip's own counters say each part used over the same window (nil where unavailable).
+    var chip: ChipWatts?
 
-    /// Screen, graphics, memory and everything macOS doesn't attribute to an app.
+    /// Processor energy that belongs to no listed app: macOS itself, system services and the
+    /// processes macOS doesn't let Batty look at. Only known with the chip's counters.
+    var backgroundWatts: Double? {
+        guard let chip, chip.cpu.isFinite, appsWatts.isFinite else { return nil }
+        return max(0, chip.cpu - appsWatts)
+    }
+
+    /// Graphics, neural engine and memory, from the chip's counters.
+    var graphicsAndMemoryWatts: Double? { chip?.graphicsAndMemory }
+
+    /// What's left of the whole Mac's draw once the apps, and (when the chip's counters are
+    /// available) the processor, graphics and memory are taken out: the screen, storage, ports,
+    /// radios and power conversion.
     var everythingElseWatts: Double? {
-        guard let systemWatts, systemWatts.isFinite, appsWatts.isFinite, systemWatts > appsWatts else { return nil }
-        let rest = systemWatts - appsWatts
+        guard let systemWatts, systemWatts.isFinite, appsWatts.isFinite else { return nil }
+        let measured = chip.map { max($0.cpu, appsWatts) + $0.graphicsAndMemory } ?? appsWatts
+        guard systemWatts > measured else { return nil }
+        let rest = systemWatts - measured
         return rest <= AppPowerTracker.maxPlausibleWatts ? rest : nil
     }
 }
@@ -73,6 +89,8 @@ struct PowerReading {
     var batteryWh: Double?
     /// Newly seen processes only: which app each belongs to.
     var groups: [pid_t: AppGroup]
+    /// The chip's own energy counters (nil where unavailable).
+    var chip: ChipEnergy? = nil
 }
 
 struct AppGroup: Equatable {
@@ -113,12 +131,13 @@ enum PowerScanner {
         cacheLock.unlock()
 
         let gpu = gpuUsage()
-        let load = systemLoad()
+        let onBattery = isOnBattery()
+        let load = systemLoad(onBattery: onBattery)
         return PowerReading(
             time: now, energyNJ: energy, gpuNS: gpu.perPid, gpuUtilization: gpu.utilization,
             loadAccumulator: load.accumulator, loadCount: load.count, loadNowWatts: load.watts,
-            onBattery: isOnBattery(), batteryWh: batteryCapacityWh(),
-            groups: alive
+            onBattery: onBattery, batteryWh: batteryCapacityWh(),
+            groups: alive, chip: ChipMeter.read()
         )
     }
 
@@ -202,8 +221,8 @@ enum PowerScanner {
     }
 
     /// The whole Mac's consumption: battery-gauge accumulators (exact averages over any window)
-    /// plus the latest instant reading.
-    private static func systemLoad() -> (accumulator: UInt64?, count: UInt64?, watts: Double?) {
+    /// plus the latest instant reading. Only trustworthy on battery: see `wholeMacWatts`.
+    private static func systemLoad(onBattery: Bool) -> (accumulator: UInt64?, count: UInt64?, watts: Double?) {
         let service = smartBattery()
         guard service != 0 else { return (nil, nil, nil) }
         defer { IOObjectRelease(service) }
@@ -213,8 +232,13 @@ enum PowerScanner {
         // momentary -1 would become 1.8 x 10^19: that is how "everything else" once showed a quadrillion watts.
         func signed(_ key: String) -> Int64? { (telemetry[key] as? NSNumber)?.int64Value }
         func counter(_ key: String) -> UInt64? { signed(key).flatMap { $0 >= 0 ? UInt64($0) : nil } }
-        return (counter("AccumulatedSystemLoad"), counter("SystemLoadAccumulatorCount"),
-                signed("SystemLoad").flatMap { AppPowerTracker.plausibleSystemWatts(milliwatts: $0) })
+        let amperage = (IORegistryEntryCreateCFProperty(service, "Amperage" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? NSNumber)?.int64Value
+        let watts = AppPowerTracker.wholeMacWatts(onBattery: onBattery, loadMilliwatts: signed("SystemLoad"),
+                                                  adapterMilliwatts: signed("SystemPowerIn"), batteryMilliamps: amperage)
+        // The accumulators average the same figure, so they carry the same flaw off battery.
+        guard onBattery else { return (nil, nil, watts) }
+        return (counter("AccumulatedSystemLoad"), counter("SystemLoadAccumulatorCount"), watts)
     }
 
     static func batteryCapacityWh() -> Double? {
@@ -262,6 +286,20 @@ struct AppPowerTracker {
         return watts > 0 && watts <= maxPlausibleWatts ? watts : nil
     }
 
+    /// The whole Mac's draw in watts from the battery gauge, or nil when it can't be told.
+    ///
+    /// On battery the gauge's "system load" is exactly what the Mac uses (it matches the battery's own
+    /// volts x amps). Plugged in and charging it is not: it also counts the power going into the
+    /// battery, so a Mac using 15 W and charging at 38 W read 80 W on a 73 W adapter. There, what the
+    /// Mac itself uses can't be told apart from the charge, so nothing is reported. Plugged in with the
+    /// battery idle (full), the adapter's output is the Mac's draw.
+    static func wholeMacWatts(onBattery: Bool, loadMilliwatts: Int64?, adapterMilliwatts: Int64?,
+                              batteryMilliamps: Int64?) -> Double? {
+        if onBattery { return loadMilliwatts.flatMap(plausibleSystemWatts(milliwatts:)) }
+        guard let milliamps = batteryMilliamps, abs(milliamps) < 100 else { return nil }
+        return adapterMilliwatts.flatMap(plausibleSystemWatts(milliwatts:))
+    }
+
     private struct Window {
         var end: Date
         var seconds: Double
@@ -269,9 +307,16 @@ struct AppPowerTracker {
         var gpuSeconds: [String: Double]
         var systemJoules: Double?
         var onBattery: Bool
+        /// The chip's own energy in the window, when both ends had counters.
+        var chipJoules: ChipEnergy?
     }
 
+    /// The gauge's figures lag a plug or unplug by up to half a minute (right after unplugging, a
+    /// Mac using 13 W read 31 W), so its numbers aren't used until this long after the change.
+    static let gaugeSettleSeconds: Double = 60
+
     private var previous: PowerReading?
+    private var sourceChangedAt: Date?
     private var windows: [Window] = []
     private var names: [String: AppGroup] = [:]
     private var usedJoules: [String: Double] = [:]
@@ -299,6 +344,9 @@ struct AppPowerTracker {
         }
         let seconds = reading.time.timeIntervalSince(before.time)
         guard seconds >= 1 else { return }
+        if reading.onBattery != before.onBattery { sourceChangedAt = reading.time }
+        // Both ends of the window must be after the gauge has caught up with the change.
+        let gaugeSettled = sourceChangedAt.map { before.time >= $0.addingTimeInterval(Self.gaugeSettleSeconds) } ?? true
 
         // Energy per app: each process's increase, added to its app.
         var joules: [String: Double] = [:]
@@ -338,7 +386,7 @@ struct AppPowerTracker {
         // The whole Mac's energy in the same window (battery gauge accumulators, milliwatts).
         // A figure that can't be real is skipped (the window then has no system figure), never used.
         var systemJoules: Double?
-        if let accNow = reading.loadAccumulator, let accOld = before.loadAccumulator,
+        if gaugeSettled, let accNow = reading.loadAccumulator, let accOld = before.loadAccumulator,
            let countNow = reading.loadCount, let countOld = before.loadCount,
            countNow > countOld, accNow >= accOld {
             let averageMilliwatts = Double(accNow - accOld) / Double(countNow - countOld)
@@ -348,7 +396,7 @@ struct AppPowerTracker {
                 reject("ignored an impossible gauge average: load \(accOld)->\(accNow), ticks \(countOld)->\(countNow)")
             }
         }
-        if systemJoules == nil, let watts = reading.loadNowWatts {
+        if gaugeSettled, systemJoules == nil, let watts = reading.loadNowWatts {
             if watts > 0 && watts <= Self.maxPlausibleWatts {
                 systemJoules = watts * seconds
             } else {
@@ -356,8 +404,22 @@ struct AppPowerTracker {
             }
         }
 
+        // The chip's own energy in the window. Counters only go up; one that doesn't, or that implies
+        // more power than any Mac could draw, is a glitch and the window simply has no chip figure.
+        var chipJoules: ChipEnergy?
+        if let now = reading.chip, let old = before.chip {
+            let delta = ChipEnergy(cpu: now.cpu - old.cpu, gpu: now.gpu - old.gpu,
+                                   neural: now.neural - old.neural, memory: now.memory - old.memory)
+            let parts = [delta.cpu, delta.gpu, delta.neural, delta.memory]
+            if parts.allSatisfy({ $0.isFinite && $0 >= 0 }) && parts.reduce(0, +) / seconds <= Self.maxPlausibleWatts {
+                chipJoules = delta
+            } else {
+                reject("ignored impossible chip energy counters: \(parts) J in \(Int(seconds)) s")
+            }
+        }
+
         windows.append(Window(end: reading.time, seconds: seconds, joules: joules, gpuSeconds: gpuSeconds,
-                              systemJoules: systemJoules, onBattery: reading.onBattery))
+                              systemJoules: systemJoules, onBattery: reading.onBattery, chipJoules: chipJoules))
         windows.removeAll { reading.time.timeIntervalSince($0.end) > Self.windowSeconds }
 
         // "Since unplugged": counts only while on battery, starts over after a charge.
@@ -379,10 +441,16 @@ struct AppPowerTracker {
         var joules: [String: Double] = [:]
         var gpu: [String: Double] = [:]
         var system = 0.0, systemSeen = 0.0
+        var chip = ChipEnergy(), chipSeen = 0.0, appJoulesWithChip = 0.0
         for window in windows {
             for (id, j) in window.joules { joules[id, default: 0] += j }
             for (id, g) in window.gpuSeconds { gpu[id, default: 0] += g }
             if let s = window.systemJoules { system += s; systemSeen += window.seconds }
+            if let c = window.chipJoules {
+                chip.cpu += c.cpu; chip.gpu += c.gpu; chip.neural += c.neural; chip.memory += c.memory
+                chipSeen += window.seconds
+                appJoulesWithChip += window.joules.values.reduce(0, +)
+            }
         }
 
         let anyEnergy = joules.values.contains { $0 > 0 }
@@ -415,6 +483,12 @@ struct AppPowerTracker {
             gpuUtilization: latest.gpuUtilization, onBattery: onBattery,
             since: since, batteryWh: latest.batteryWh, heavy: nil, available: anyEnergy
         )
+        if chipSeen > 0 {
+            result.chip = ChipWatts(cpu: chip.cpu / chipSeen, gpu: chip.gpu / chipSeen,
+                                    neural: chip.neural / chipSeen, memory: chip.memory / chipSeen)
+            // "Background" is measured against the apps over the very same windows as the chip.
+            result.appsWatts = appJoulesWithChip / chipSeen
+        }
         result.heavy = pickHeavy(apps: apps, systemWatts: systemWatts, gpuUtilization: latest.gpuUtilization,
                                  onBattery: onBattery, selfID: selfID)
         return result
@@ -449,6 +523,7 @@ struct AppPowerTracker {
 
     mutating func reset() {
         previous = nil
+        sourceChangedAt = nil
         windows.removeAll()
         usedJoules.removeAll()
         since = nil
@@ -517,10 +592,11 @@ extension AppPowerSnapshot {
             AppEntry(id: "process:node", name: "node", path: nil, watts: 0.3, gpuBusy: 0, usedWh: 0.4),
         ]
         var snapshot = AppPowerSnapshot(
-            apps: apps, appsWatts: apps.reduce(0) { $0 + $1.watts }, systemWatts: heavy ? 19.4 : 8.1,
+            apps: apps, appsWatts: apps.reduce(0) { $0 + $1.watts }, systemWatts: heavy ? 24.0 : 11.2,
             gpuUtilization: heavy ? 84 : 9, onBattery: true,
             since: Date().addingTimeInterval(-3 * 3600), batteryWh: 83.5, heavy: nil, available: true
         )
+        snapshot.chip = ChipWatts(cpu: snapshot.appsWatts + 0.8, gpu: heavy ? 1.8 : 0.4, neural: 0, memory: heavy ? 1.1 : 0.9)
         if heavy {
             snapshot.heavy = HeavyApp(id: blender.id, name: blender.name, path: blender.path, watts: blender.watts,
                                       gpuBusy: blender.gpuBusy, drainShare: 0.61, onBattery: true)
