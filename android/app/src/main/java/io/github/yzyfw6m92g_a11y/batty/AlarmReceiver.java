@@ -11,6 +11,7 @@ public class AlarmReceiver extends BroadcastReceiver {
         Context app = context.getApplicationContext();
         Scheduler.scheduleAlarm(app);
         LiveSyncService.start(app);   // revive the live connection if Android stopped it
+        BatteryWidget.updateAll(app); // redraw now: time passing alone can make rows stale
         PendingResult pending = goAsync();
         new Thread(() -> {
             try {

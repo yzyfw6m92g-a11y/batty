@@ -71,13 +71,34 @@ final class Reporter {
     }
 
     /**
+     * A report that got through redraws the widgets itself (see {@link #post}). One that didn't
+     * still redraws them: the rows that haven't been heard from for a while must show as dimmed,
+     * and nothing else would tell the widget that time has passed.
+     */
+    static synchronized boolean send(Context context, boolean userAsked) {
+        boolean sent = false;
+        try {
+            sent = sendNow(context, userAsked);
+            return sent;
+        } finally {
+            if (!sent) {
+                try {
+                    BatteryWidget.updateAll(context);
+                } catch (RuntimeException e) {
+                    android.util.Log.w("BattyWidget", "couldn't redraw after a failed report", e);
+                }
+            }
+        }
+    }
+
+    /**
      * Cheapest route first, so a normal report is one small request:
      * 1. The addresses that worked before (home Wi‑Fi, Tailscale), only where they can work.
      * 2. A fresh search of the current Wi‑Fi. It keeps the Wi‑Fi radio busy for seconds, so it
      *    runs only when step 1 failed, and at most every 30 min unless the user asked.
      * 3. The public Funnel address (HTTPS over the internet).
      */
-    static synchronized boolean send(Context context, boolean userAsked) {
+    private static boolean sendNow(Context context, boolean userAsked) {
         SharedPreferences prefs = prefs(context);
         final String report;
         try {
