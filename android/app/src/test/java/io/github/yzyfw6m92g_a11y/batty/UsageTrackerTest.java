@@ -99,6 +99,16 @@ public class UsageTrackerTest {
     }
 
     @Test
+    public void aCorruptCounterIsDroppedNotShownOrCalledOut() {
+        UsageTracker.State state = remembering(-1);
+        // One app's total jumps by a billion mAh: that's a glitch, not 10^8 watts.
+        UsageTracker.Result result = UsageTracker.evaluate(state, sample(20, 1e9, mahAt(0.3), 0), VOLTS, OWN);
+        assertFalse(result.watts.containsKey(APP_A));
+        assertEquals(0.3, result.watts.get(APP_B), 0.01);   // its neighbours are unaffected
+        assertEquals(-1, result.heavyUid);
+    }
+
+    @Test
     public void aChargeStartsTheCountOver() {
         UsageTracker.State state = new UsageTracker.State();
         UsageTracker.evaluate(state, sample(0, 500, 400, 900), VOLTS, OWN);

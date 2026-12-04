@@ -18,18 +18,19 @@ enum PowerSelfTest {
     /// A reading `seconds` after t0. `joules`/`gpu` are cumulative totals per pid (pid 1 = A, 2 = B, 3 = Batty).
     private static func reading(at seconds: Double, joules: [pid_t: Double], gpu: [pid_t: Double] = [:],
                                 gpuUtilization: Int? = nil, systemMilliwatts: Double = 15_000,
-                                onBattery: Bool = true, quit: [pid_t] = []) -> PowerReading {
+                                onBattery: Bool = true, quit: [pid_t] = [],
+                                accumulator: UInt64? = nil, loadNowWatts: Double? = nil) -> PowerReading {
         let samples = Int(seconds / 15)   // the gauge ticks about every 15 s
         var groups: [pid_t: AppGroup] = [1: appA, 2: appB, 3: me]
         quit.forEach { groups[$0] = nil }   // a process that's no longer running
         return PowerReading(
             time: t0.addingTimeInterval(seconds),
-            energyNJ: joules.filter { !quit.contains($0.key) }.mapValues { UInt64($0 * 1e9) },
-            gpuNS: gpu.mapValues { UInt64($0 * 1e9) },
+            energyNJ: joules.filter { !quit.contains($0.key) }.mapValues { UInt64(min($0 * 1e9, 1.8e19)) },
+            gpuNS: gpu.mapValues { UInt64(min($0 * 1e9, 1.8e19)) },
             gpuUtilization: gpuUtilization,
-            loadAccumulator: UInt64(systemMilliwatts * Double(samples)),
+            loadAccumulator: accumulator ?? UInt64(systemMilliwatts * Double(samples)),
             loadCount: UInt64(samples),
-            loadNowWatts: systemMilliwatts / 1000,
+            loadNowWatts: loadNowWatts ?? systemMilliwatts / 1000,
             onBattery: onBattery,
             batteryWh: 80,
             groups: groups
@@ -124,6 +125,44 @@ enum PowerSelfTest {
         check(tracker.snapshot.heavy == nil, "quit: the alert clears as soon as A is gone")
         check(!tracker.snapshot.apps.contains { $0.name == "A" }, "quit: and A drops off the list")
         check((tracker.snapshot.appsWatts) > 2, "quit: its energy still counts in the window's total")
+
+        // 10. A glitch in the battery gauge or a process counter must never become a figure.
+        //     (The Mac once showed "1202275957533028 W" for Screen & everything else.)
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0]))
+        //     a negative load read as unsigned (about 1.8e16 W), with no new gauge tick to average:
+        tracker.ingest(reading(at: 10, joules: [1: 10], loadNowWatts: 1.8446744073709552e16))
+        check(tracker.snapshot.systemWatts == nil && tracker.snapshot.everythingElseWatts == nil,
+              "glitch: an impossible instant load is ignored, not averaged in")
+        tracker.ingest(reading(at: 70, joules: [1: 70]))
+        check(abs((tracker.snapshot.systemWatts ?? 0) - 15) < 0.5,
+              "glitch: the next normal readings give the normal figure at once (15 W)")
+
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0]))
+        //     the accumulator jumps by 9e18 with only four new ticks:
+        tracker.ingest(reading(at: 60, joules: [1: 60], accumulator: 9_000_000_000_000_000_000))
+        check(abs((tracker.snapshot.systemWatts ?? 0) - 15) < 0.5,
+              "glitch: an impossible gauge average falls back to the instant reading (15 W)")
+
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0, 2: 0]))
+        //     a process counter that jumps to a ridiculous value:
+        tracker.ingest(reading(at: 60, joules: [1: 1e15, 2: 30]))
+        check(!tracker.snapshot.apps.contains { $0.watts > 300 } && tracker.snapshot.heavy?.name != "A",
+              "glitch: an impossible per-app figure is dropped, not listed or called out")
+        check(tracker.snapshot.appsWatts < 300, "glitch: and doesn't poison the total either")
+
+        //     the conversion itself: negatives, zero and absurd values are no figure at all.
+        check(AppPowerTracker.plausibleSystemWatts(milliwatts: 15_000) == 15, "gauge: 15000 mW is 15 W")
+        check(AppPowerTracker.plausibleSystemWatts(milliwatts: -1) == nil, "gauge: a negative load (-1) is no figure")
+        check(AppPowerTracker.plausibleSystemWatts(milliwatts: 0) == nil, "gauge: zero is no figure")
+        check(AppPowerTracker.plausibleSystemWatts(milliwatts: 5_000_000) == nil, "gauge: 5000 W is no figure")
+        //     and a glitch is reported (with its numbers) for the log, once.
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0]))
+        tracker.ingest(reading(at: 10, joules: [1: 10], loadNowWatts: 1.8e16))
+        check(tracker.takeRejections().count == 1 && tracker.takeRejections().isEmpty, "glitch: it's logged once, then cleared")
 
         // 9. Parsing "pid 407, WindowServer" and app grouping.
         check(PowerScanner.pid(fromCreator: "pid 407, WindowServer") == 407, "graphics client names give the pid")

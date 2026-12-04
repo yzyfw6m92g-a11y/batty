@@ -52,8 +52,9 @@ struct AppPowerSnapshot: Equatable {
 
     /// Screen, graphics, memory and everything macOS doesn't attribute to an app.
     var everythingElseWatts: Double? {
-        guard let systemWatts, systemWatts > appsWatts else { return nil }
-        return systemWatts - appsWatts
+        guard let systemWatts, systemWatts.isFinite, appsWatts.isFinite, systemWatts > appsWatts else { return nil }
+        let rest = systemWatts - appsWatts
+        return rest <= AppPowerTracker.maxPlausibleWatts ? rest : nil
     }
 }
 
@@ -208,10 +209,12 @@ enum PowerScanner {
         defer { IOObjectRelease(service) }
         guard let telemetry = IORegistryEntryCreateCFProperty(service, "PowerTelemetryData" as CFString, kCFAllocatorDefault, 0)?
             .takeRetainedValue() as? [String: Any] else { return (nil, nil, nil) }
-        func number(_ key: String) -> UInt64? { (telemetry[key] as? NSNumber)?.uint64Value }
-        let milliwatts = number("SystemLoad")
-        return (number("AccumulatedSystemLoad"), number("SystemLoadAccumulatorCount"),
-                milliwatts.map { Double($0) / 1000 })
+        // These are signed integers (32-bit load and count, 64-bit accumulator). Read as unsigned, a
+        // momentary -1 would become 1.8 x 10^19: that is how "everything else" once showed a quadrillion watts.
+        func signed(_ key: String) -> Int64? { (telemetry[key] as? NSNumber)?.int64Value }
+        func counter(_ key: String) -> UInt64? { signed(key).flatMap { $0 >= 0 ? UInt64($0) : nil } }
+        return (counter("AccumulatedSystemLoad"), counter("SystemLoadAccumulatorCount"),
+                signed("SystemLoad").flatMap { AppPowerTracker.plausibleSystemWatts(milliwatts: $0) })
     }
 
     static func batteryCapacityWh() -> Double? {
@@ -249,6 +252,15 @@ struct AppPowerTracker {
     static let heavyGPUExit = 0.35
     /// Not worth listing below this.
     static let listFloorWatts = 0.05
+    /// No Mac draws more than this (the biggest adapters are 140-300 W), so a figure above it is a
+    /// glitch in a counter, not a measurement, and is thrown away rather than averaged in.
+    static let maxPlausibleWatts = 400.0
+
+    /// The gauge's instantaneous load in milliwatts as watts, or nil if it can't be real.
+    static func plausibleSystemWatts(milliwatts: Int64) -> Double? {
+        let watts = Double(milliwatts) / 1000
+        return watts > 0 && watts <= maxPlausibleWatts ? watts : nil
+    }
 
     private struct Window {
         var end: Date
@@ -266,6 +278,17 @@ struct AppPowerTracker {
     private var since: Date?
     private var heavyID: String?
     private(set) var snapshot = AppPowerSnapshot()
+    /// What was thrown away and why, for the log (see AppPowerMonitor).
+    private var rejections: [String] = []
+
+    mutating func takeRejections() -> [String] {
+        defer { rejections.removeAll() }
+        return rejections
+    }
+
+    private mutating func reject(_ message: String) {
+        if rejections.count < 10 { rejections.append(message) }
+    }
 
     /// Feed one reading. The first only sets the baseline.
     mutating func ingest(_ reading: PowerReading, selfID: String? = nil) {
@@ -286,7 +309,14 @@ struct AppPowerTracker {
             // one whose counter went backwards is a recycled pid, treated the same way.
             let delta: UInt64
             if let old = before.energyNJ[pid], now >= old { delta = now - old } else { delta = now }
-            if delta > 0 { joules[group.id, default: 0] += Double(delta) / 1e9 }
+            guard delta > 0 else { continue }
+            let used = Double(delta) / 1e9
+            // One process can't use more than the whole machine could: that's a corrupt counter.
+            guard used / seconds <= Self.maxPlausibleWatts else {
+                reject("ignored an impossible energy reading for \(group.name): \(delta) nJ in \(Int(seconds)) s")
+                continue
+            }
+            joules[group.id, default: 0] += used
         }
 
         var gpuSeconds: [String: Double] = [:]
@@ -295,18 +325,35 @@ struct AppPowerTracker {
             names[group.id] = group
             let delta: UInt64
             if let old = before.gpuNS[pid], now >= old { delta = now - old } else { delta = 0 }
-            if delta > 0 { gpuSeconds[group.id, default: 0] += Double(delta) / 1e9 }
+            guard delta > 0 else { continue }
+            let busy = Double(delta) / 1e9
+            // Graphics time can't outrun the clock by more than the number of engines.
+            guard busy <= seconds * 32 else {
+                reject("ignored an impossible graphics time for \(group.name): \(delta) ns in \(Int(seconds)) s")
+                continue
+            }
+            gpuSeconds[group.id, default: 0] += busy
         }
 
         // The whole Mac's energy in the same window (battery gauge accumulators, milliwatts).
+        // A figure that can't be real is skipped (the window then has no system figure), never used.
         var systemJoules: Double?
         if let accNow = reading.loadAccumulator, let accOld = before.loadAccumulator,
            let countNow = reading.loadCount, let countOld = before.loadCount,
            countNow > countOld, accNow >= accOld {
             let averageMilliwatts = Double(accNow - accOld) / Double(countNow - countOld)
-            systemJoules = averageMilliwatts / 1000 * seconds
-        } else if let watts = reading.loadNowWatts {
-            systemJoules = watts * seconds
+            if averageMilliwatts > 0 && averageMilliwatts / 1000 <= Self.maxPlausibleWatts {
+                systemJoules = averageMilliwatts / 1000 * seconds
+            } else {
+                reject("ignored an impossible gauge average: load \(accOld)->\(accNow), ticks \(countOld)->\(countNow)")
+            }
+        }
+        if systemJoules == nil, let watts = reading.loadNowWatts {
+            if watts > 0 && watts <= Self.maxPlausibleWatts {
+                systemJoules = watts * seconds
+            } else {
+                reject("ignored an impossible instant load: \(watts) W")
+            }
         }
 
         windows.append(Window(end: reading.time, seconds: seconds, joules: joules, gpuSeconds: gpuSeconds,
@@ -359,7 +406,8 @@ struct AppPowerTracker {
         apps.sort { ($0.watts, $0.gpuBusy) > ($1.watts, $1.gpuBusy) }
 
         let appsWatts = joules.values.reduce(0, +) / span
-        let systemWatts: Double? = systemSeen > 0 ? system / systemSeen : nil
+        var systemWatts: Double? = systemSeen > 0 ? system / systemSeen : nil
+        if let w = systemWatts, !(w.isFinite && w > 0 && w <= Self.maxPlausibleWatts) { systemWatts = nil }
         let onBattery = latest.onBattery
 
         var result = AppPowerSnapshot(
@@ -446,6 +494,7 @@ final class AppPowerMonitor: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.tracker.ingest(reading, selfID: self.selfID)
+                for message in self.tracker.takeRejections() { NSLog("Batty: %@", message) }
                 if self.tracker.snapshot != self.snapshot { self.snapshot = self.tracker.snapshot }
             }
         }

@@ -19,6 +19,8 @@ final class UsageTracker {
     /** One app averaging this much over that span is heavy; it stays heavy until it drops under the lower mark. */
     static final double HEAVY_ENTER_WATTS = 1.0;
     static final double HEAVY_EXIT_WATTS = 0.6;
+    /** No phone or tablet app draws this much, so a figure above it is a corrupt counter and is dropped. */
+    static final double MAX_PLAUSIBLE_WATTS = 100.0;
 
     static final class Sample {
         final long timeMs;
@@ -81,7 +83,9 @@ final class UsageTracker {
             for (Map.Entry<Integer, Double> entry : now.mah.entrySet()) {
                 double before = base.mah.getOrDefault(entry.getKey(), 0.0);
                 double delta = entry.getValue() - before;
-                if (delta > 0) result.watts.put(entry.getKey(), delta / 1000.0 * volts / hours);
+                if (delta <= 0) continue;
+                double watts = delta / 1000.0 * volts / hours;
+                if (Double.isFinite(watts) && watts <= MAX_PLAUSIBLE_WATTS) result.watts.put(entry.getKey(), watts);
             }
             result.heavyUid = pickHeavy(state, result.watts, ownUid);
         } else {
