@@ -12,7 +12,8 @@ struct AppEntry: Identifiable, Equatable {
     var name: String
     /// The .app bundle on disk (for its icon); nil for plain background processes.
     var path: String?
-    /// Processor energy macOS attributes to it, averaged over the recent window.
+    /// Processor energy macOS attributes to it, averaged over the recent window (scaled up to the
+    /// chip's own total where that is known: see `AppPowerTracker.appScaleLimit`).
     var watts: Double
     /// Share of the graphics chip's time it used in that window (0...1).
     var gpuBusy: Double
@@ -51,6 +52,8 @@ struct AppPowerSnapshot: Equatable {
     var available = false
     /// What the chip's own counters say each part used over the same window (nil where unavailable).
     var chip: ChipWatts?
+    /// How much the apps' figures were scaled up to match the chip's processor total (1 = not).
+    var appScale = 1.0
 
     /// Processor energy that belongs to no listed app: macOS itself, system services and the
     /// processes macOS doesn't let Batty look at. Only known with the chip's counters.
@@ -274,6 +277,13 @@ struct AppPowerTracker {
     /// Graphics: the chip must be this busy, with one app taking most of it.
     static let heavyGPUEnter = 0.50
     static let heavyGPUExit = 0.35
+    /// macOS's per-app energy estimates run low against the chip's own processor counter: measured
+    /// 60-71% under load and 49-68% idle (the rest is shared cluster power, kernel work and processes
+    /// Batty can't read). With the chip's counter available the apps are scaled up to match it, but
+    /// never down, and by at most this much: the idle shortfall is mostly system services that
+    /// shouldn't be blamed on apps (so a share stays in "Other processor use"), and under load 1.4
+    /// brought four busy processes to within 1% of the chip's increase.
+    static let appScaleLimit = 1.5
     /// Not worth listing below this.
     static let listFloorWatts = 0.05
     /// No Mac draws more than this (the biggest adapters are 140-300 W), so a figure above it is a
@@ -453,17 +463,21 @@ struct AppPowerTracker {
             }
         }
 
+        // Scale the apps up to the chip's processor total (never down, and by at most appScaleLimit).
+        let scale: Double = (chipSeen > 0 && appJoulesWithChip > 0)
+            ? min(Self.appScaleLimit, max(1, chip.cpu / appJoulesWithChip)) : 1
+
         let anyEnergy = joules.values.contains { $0 > 0 }
         // Only what's still running: an app that was quit stops being listed or called out at once,
         // though its energy still counts in the totals for the window it was running in.
         let running = Set(latest.groups.values.map(\.id))
         var apps: [AppEntry] = joules.compactMap { id, j in
-            let watts = j / span
+            let watts = j / span * scale
             let gpuBusy = min(1, (gpu[id] ?? 0) / span)
             guard running.contains(id), watts >= Self.listFloorWatts || gpuBusy >= 0.05,
                   let group = names[id] else { return nil }
             return AppEntry(id: id, name: group.name, path: group.path, watts: watts, gpuBusy: gpuBusy,
-                            usedWh: (usedJoules[id] ?? 0) / 3600)
+                            usedWh: (usedJoules[id] ?? 0) * scale / 3600)
         }
         // Apps that only used the graphics chip (no processor energy to speak of) still count.
         for (id, g) in gpu where joules[id] == nil && g / span >= 0.05 {
@@ -473,7 +487,7 @@ struct AppPowerTracker {
         }
         apps.sort { ($0.watts, $0.gpuBusy) > ($1.watts, $1.gpuBusy) }
 
-        let appsWatts = joules.values.reduce(0, +) / span
+        let appsWatts = joules.values.reduce(0, +) / span * scale
         var systemWatts: Double? = systemSeen > 0 ? system / systemSeen : nil
         if let w = systemWatts, !(w.isFinite && w > 0 && w <= Self.maxPlausibleWatts) { systemWatts = nil }
         let onBattery = latest.onBattery
@@ -487,7 +501,8 @@ struct AppPowerTracker {
             result.chip = ChipWatts(cpu: chip.cpu / chipSeen, gpu: chip.gpu / chipSeen,
                                     neural: chip.neural / chipSeen, memory: chip.memory / chipSeen)
             // "Background" is measured against the apps over the very same windows as the chip.
-            result.appsWatts = appJoulesWithChip / chipSeen
+            result.appsWatts = appJoulesWithChip / chipSeen * scale
+            result.appScale = scale
         }
         result.heavy = pickHeavy(apps: apps, systemWatts: systemWatts, gpuUtilization: latest.gpuUtilization,
                                  onBattery: onBattery, selfID: selfID)

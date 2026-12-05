@@ -235,15 +235,33 @@ enum PowerSelfTest {
         snap = tracker.snapshot
         check(abs((snap.chip?.cpu ?? 0) - 4.0) < 0.01 && abs((snap.chip?.gpu ?? 0) - 0.5) < 0.01
               && abs((snap.chip?.memory ?? 0) - 1.0) < 0.01, "chip: watts are each counter's increase over the window")
-        check(abs((snap.backgroundWatts ?? 0) - 0.5) < 0.02, "chip: processor 4 W minus apps 3.5 W is 0.5 W of macOS and services")
+        check(abs(snap.appScale - 4.0 / 3.5) < 0.001 && abs(snap.appsWatts - 4.0) < 0.01,
+              "scaling: apps (3.5 W by macOS's estimate) are scaled up to the chip's 4 W processor total")
+        check(abs((snap.apps.first?.watts ?? 0) - 3.0 * 4.0 / 3.5) < 0.01, "scaling: each app by the same factor (A 3.0 -> 3.43 W)")
+        check(abs((snap.backgroundWatts ?? 0)) < 0.02, "chip: nothing left over once the apps match the processor total")
         check(abs((snap.graphicsAndMemoryWatts ?? 0) - 1.5) < 0.02, "chip: graphics and memory are 1.5 W")
         check(abs((snap.everythingElseWatts ?? 0) - 9.5) < 0.2, "chip: screen and the rest is 15 - 4 - 1.5 = 9.5 W")
         //     More app energy than the chip counted (the two clocks differ a little): background is 0, never negative.
         tracker = AppPowerTracker()
         tracker.ingest(reading(at: 0, joules: [1: 0], chip: chipAt(1000, 500, 20, 300)))
         tracker.ingest(reading(at: 60, joules: [1: 240], chip: chipAt(1180, 500, 20, 300)))           // apps 4 W, chip CPU 3 W
-        check((tracker.snapshot.backgroundWatts ?? -1) == 0, "chip: background never goes negative")
+        check((tracker.snapshot.backgroundWatts ?? -1) == 0 && tracker.snapshot.appScale == 1,
+              "chip: background never goes negative, and apps are never scaled down")
         check(abs((tracker.snapshot.everythingElseWatts ?? 0) - 11.0) < 0.2, "chip: the apps' 4 W are what's subtracted then")
+        //     Scaling is capped: the leftover (system services) isn't all blamed on apps, and heavy uses the scaled figure.
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0, 2: 0], chip: chipAt(1000, 500, 20, 300)))
+        tracker.ingest(reading(at: 200, joules: [1: 500, 2: 100], chip: chipAt(2200, 500, 20, 300)))   // chip CPU 6 W; apps 3 W (A 2.5, B 0.5)
+        snap = tracker.snapshot
+        check(abs(snap.appScale - AppPowerTracker.appScaleLimit) < 0.001, "scaling: capped at \(AppPowerTracker.appScaleLimit)x, not the 2x the chip would imply")
+        check(abs((snap.apps.first?.watts ?? 0) - 3.75) < 0.01 && abs(snap.appsWatts - 4.5) < 0.01, "scaling: A 2.5 W -> 3.75 W, apps 4.5 W")
+        check(abs((snap.backgroundWatts ?? 0) - 1.5) < 0.02, "scaling: the other 1.5 W stays 'other processor use'")
+        check(snap.heavy?.name == "A", "scaling: heavy is judged on the scaled figure (3.75 W; 2.5 W alone wouldn't be)")
+        //     Battery share per app scales too.
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0], chip: chipAt(1000, 500, 20, 300)))
+        tracker.ingest(reading(at: 100, joules: [1: 100], chip: chipAt(1130, 500, 20, 300)))           // apps 1 W, chip 1.3 W
+        check(abs((tracker.snapshot.apps.first?.usedWh ?? 0) - 100 * 1.3 / 3600) < 0.0005, "scaling: watt-hours used scale with it")
         //     Counters that go backwards or imply an absurd power are dropped, and the lump comes back.
         tracker = AppPowerTracker()
         tracker.ingest(reading(at: 0, joules: [1: 0, 2: 0], chip: chipAt(1000, 500, 20, 300)))

@@ -210,7 +210,10 @@ struct PowerByAppSection: View {
     }
 
     private var footnote: String {
-        var text = "App figures are macOS's estimate of each app's processor energy (typically a third under the chip's own total, and without graphics or the screen), over the last few minutes."
+        var text = "App figures are macOS's estimate of each app's processor energy over the last few minutes"
+        text += power.appScale > 1.01
+            ? ", scaled up to match the chip's own total (they run about a third low), and without graphics or the screen."
+            : ", without graphics or the screen."
         if power.chip != nil { text += " The rest comes from the chip's own counters and the battery gauge." }
         if power.onBattery, let since = power.since {
             text += " Battery % counts since \(TimeText.clock(since))."
