@@ -196,7 +196,7 @@ struct PowerByAppSection: View {
     private var restRows: [(symbol: String, title: String, subtitle: String, watts: Double)] {
         var rows: [(symbol: String, title: String, subtitle: String, watts: Double)] = []
         if let background = power.backgroundWatts, background >= 0.1 {
-            rows.append(("gearshape", "macOS & system services", "Processor time no app owns", background))
+            rows.append(("gearshape", "Other processor use", "System services and overhead", background))
         }
         if let chip = power.graphicsAndMemoryWatts, chip >= 0.1 {
             rows.append(("memorychip", "Graphics & memory", "GPU, neural engine and memory", chip))
@@ -210,7 +210,7 @@ struct PowerByAppSection: View {
     }
 
     private var footnote: String {
-        var text = "Apps: processor energy macOS measures for each app and its helpers, over the last few minutes."
+        var text = "App figures are macOS's estimate of each app's processor energy (typically a third under the chip's own total, and without graphics or the screen), over the last few minutes."
         if power.chip != nil { text += " The rest comes from the chip's own counters and the battery gauge." }
         if power.onBattery, let since = power.since {
             text += " Battery % counts since \(TimeText.clock(since))."
