@@ -202,6 +202,24 @@ final class FanController: ObservableObject {
         settingsChanged()
     }
 
+    /// "My lap is too hot" (cooler: the fans come in 2° earlier) or "too noisy" (2° later), without
+    /// having to think in degrees. The whole range moves, so the fans' behaviour keeps its shape.
+    func nudge(cooler: Bool) {
+        let step = cooler ? -2.0 : 2.0
+        let start = min(FanRules.startRange.upperBound, max(FanRules.startRange.lowerBound, startDegrees + step))
+        let full = min(FanRules.fullRange.upperBound, max(FanRules.fullRange.lowerBound, fullDegrees + step))
+        guard FanRules.validCurve(start: start, full: full), start != startDegrees || full != fullDegrees else { return }
+        startDegrees = start
+        fullDegrees = full
+        settingsChanged()
+    }
+
+    /// Whether a nudge that way still has room.
+    func canNudge(cooler: Bool) -> Bool {
+        let step = cooler ? -2.0 : 2.0
+        return FanRules.validCurve(start: startDegrees + step, full: fullDegrees + step)
+    }
+
     /// The speed or the sensor settings changed: save them, and send them if that mode is on.
     func settingsChanged() {
         if fullDegrees - startDegrees < FanRules.minimumSpread {

@@ -166,7 +166,30 @@ struct FanCard: View {
             chips(fans.sensors, title: \.title, selected: { fans.sensor == $0 }) { fans.follow($0) }
             degreeRow("Speeds up from", value: $fans.startDegrees, range: FanRules.startRange)
             degreeRow("Full speed at", value: $fans.fullDegrees, range: FanRules.fullRange)
+            // The same two numbers, without thinking in degrees: each click moves both by 2°.
+            HStack(spacing: 6) {
+                nudgeButton("Too hot", symbol: "flame", help: "Cool more: the fans come in 2° earlier", cooler: true)
+                nudgeButton("Too noisy", symbol: "speaker.wave.2", help: "Quieter: the fans come in 2° later", cooler: false)
+            }
         }
+    }
+
+    private func nudgeButton(_ title: String, symbol: String, help: String, cooler: Bool) -> some View {
+        let enabled = fans.canNudge(cooler: cooler)
+        return Button { fans.nudge(cooler: cooler) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold))
+                Text(title).font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundColor(enabled ? Theme.textPrimary : Theme.textSecondary.opacity(0.5))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.glyphBackground))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .help(help)
     }
 
     private func degreeRow(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
