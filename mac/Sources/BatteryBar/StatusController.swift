@@ -163,12 +163,16 @@ final class StatusController: NSObject {
             return nil
         }
 
-        // Every open is a fresh read.
+        // Every open is a fresh read, and power is sampled faster while it's open.
+        store.appPower.setWatching(true)
+        store.fans.setWatching(true)
         Task { await store.refresh() }
     }
 
     private func closePanel() {
         panel.orderOut(nil)
+        store.appPower.setWatching(false)
+        store.fans.setWatching(false)
         Customization.shared.endEditing()
         if let monitor = outsideClickMonitor { NSEvent.removeMonitor(monitor) }
         if let monitor = escapeMonitor { NSEvent.removeMonitor(monitor) }

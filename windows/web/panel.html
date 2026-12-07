@@ -206,7 +206,7 @@ function draw() {
   let hiddenCount = S.bluetooth.filter(d => d.hidden).length;
   S.sections.forEach(s => hiddenCount += s.devices.filter(d => d.hidden).length);
 
-  let h = `<header><h1>Batteries:</h1>
+  let h = `<header><h1>Batron</h1>
     <button class="pill ${editing ? "on" : ""}" id="edit" title="${editing ? "Finish editing" : "Rename, reorder or hide batteries"}">${editing ? "Done" : "Edit"}</button>
     <button class="round ${S.refreshing ? "spin" : ""}" id="refresh" title="Refresh now">${svg("refresh")}</button>
     <button class="round" id="moreBtn" title="Options">${svg("more")}</button></header>`;

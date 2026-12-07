@@ -1,0 +1,209 @@
+import AppKit
+import FanCore
+import Foundation
+
+/// The Mac's fans: what they're doing, and how the user wants them run.
+///
+/// Reading speeds and temperatures needs nothing special. Setting a speed needs root, so that part
+/// is done by a small helper (`batron-fan`) that also keeps watch: it hands the fans back to macOS
+/// when Batron quits, when the Mac gets too hot, or when told to.
+@MainActor
+final class FanController: ObservableObject {
+    enum Choice: String, CaseIterable, Identifiable {
+        case auto, constant, sensor, fullBlast
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .auto: return "Auto"
+            case .constant: return "Constant"
+            case .sensor: return "Sensor"
+            case .fullBlast: return "Full blast"
+            }
+        }
+    }
+
+    /// False on a Mac with no fans: then there is no fan button at all.
+    let available: Bool
+    @Published private(set) var fans: [FanInfo] = []
+    @Published private(set) var temperatures: [FanSensor: Double] = [:]
+    /// What Batron is holding the fans to right now.
+    @Published private(set) var choice: Choice = .auto
+    @Published var rpm: Double
+    @Published var sensor: FanSensor
+    @Published var startDegrees: Double
+    @Published var fullDegrees: Double
+    @Published private(set) var isBusy = false
+    @Published private(set) var error: String?
+    /// Another fan app is running: two programs setting the same fans undo each other.
+    @Published private(set) var otherFanApp: String?
+
+    private let hardware: FanHardware?
+    /// The controller isn't safe to use from two threads at once: all reads go through here.
+    private let queue = DispatchQueue(label: "batron.fans", qos: .utility)
+    private var timer: Timer?
+    private var watching = false
+    private var wakeObserver: NSObjectProtocol?
+    private let defaults = UserDefaults.standard
+
+    init() {
+        hardware = FanHardware()
+        available = hardware != nil
+        rpm = defaults.object(forKey: "fan.rpm") as? Double ?? 3000
+        sensor = (defaults.string(forKey: "fan.sensor")).flatMap(FanSensor.init(rawValue:)) ?? .processor
+        let start = defaults.object(forKey: "fan.start") as? Double ?? 50
+        let full = defaults.object(forKey: "fan.full") as? Double ?? 85
+        let valid = FanRules.validCurve(start: start, full: full)
+        startDegrees = valid ? start : 50
+        fullDegrees = valid ? full : 85
+    }
+
+    /// The slowest and fastest any fan can go: the range of the constant-speed slider.
+    var rpmRange: ClosedRange<Double> {
+        let low = fans.map(\.minimum).min() ?? 1200, high = fans.map(\.maximum).max() ?? 6000
+        return low < high ? low...high : 1200...6000
+    }
+
+    /// Fans held by something, but not by Batron.
+    var heldByOther: Bool { choice == .auto && fans.contains(where: \.forced) }
+
+    private var mode: FanMode {
+        switch choice {
+        case .auto: return .auto
+        case .constant: return .constant(rpm: rpm)
+        case .sensor: return .sensor(sensor, start: startDegrees, full: fullDegrees)
+        case .fullBlast: return .fullBlast
+        }
+    }
+
+    // MARK: Keeping up to date
+
+    /// At launch: pick up where it was left, but only if that needs no password prompt.
+    func start() {
+        guard available else { return }
+        refresh()
+        if let saved = defaults.string(forKey: "fan.choice").flatMap(Choice.init(rawValue:)), saved != .auto {
+            choice = saved
+            apply(allowPrompt: false)
+        }
+        // Sleep hands the fans back to macOS: take them again on wake.
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.choice != .auto else { return }
+                self.apply(allowPrompt: false)
+            }
+        }
+        schedule()
+    }
+
+    /// The panel is open (true) or closed: read the fans often only while someone is looking.
+    func setWatching(_ on: Bool) {
+        guard available, watching != on else { return }
+        watching = on
+        schedule()
+        if on { refresh() }
+    }
+
+    private func schedule() {
+        timer?.invalidate()
+        timer = nil
+        // Closed and on auto there is nothing to show or check.
+        guard watching || choice != .auto else { return }
+        let timer = Timer(timeInterval: watching ? 2 : 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
+        timer.tolerance = watching ? 0.5 : 5
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func refresh() {
+        guard let hardware else { return }
+        queue.async { [weak self] in
+            let fans = hardware.fans()
+            var temperatures: [FanSensor: Double] = [:]
+            for sensor in FanSensor.allCases { temperatures[sensor] = hardware.temperature(sensor) }
+            let other = Self.runningFanApp()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if self.fans != fans { self.fans = fans }
+                if self.temperatures != temperatures { self.temperatures = temperatures }
+                if self.otherFanApp != other { self.otherFanApp = other }
+                // The helper let go (the Mac got too hot, or it was stopped): say so, don't pretend.
+                if self.choice != .auto, !self.isBusy, !fans.isEmpty, !fans.contains(where: \.forced) {
+                    self.setChoice(.auto)
+                    self.error = "The fans went back to automatic"
+                }
+            }
+        }
+    }
+
+    private nonisolated static func runningFanApp() -> String? {
+        let known = ["com.crystalidea.macsfancontrol": "Macs Fan Control", "com.eidac.smcFanControl2": "smcFanControl",
+                     "com.tunabellysoftware.tgpro": "TG Pro"]
+        return NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier.flatMap { known[$0] } }.first
+    }
+
+    /// For rendered previews only: looks chosen, without touching the fans.
+    func preview(_ value: Choice) { choice = value }
+
+    // MARK: Changing it
+
+    /// Tapping the active choice again goes back to automatic (as with Stay Awake).
+    func select(_ wanted: Choice) {
+        guard !isBusy else { return }
+        let previous = choice
+        let new: Choice = wanted == choice ? .auto : wanted
+        guard new != previous else { return }
+        setChoice(new)
+        apply(allowPrompt: true, revertTo: previous)
+    }
+
+    /// The speed or the sensor settings changed: save them, and send them if that mode is on.
+    func settingsChanged() {
+        if fullDegrees - startDegrees < FanRules.minimumSpread {
+            fullDegrees = min(FanRules.fullRange.upperBound, startDegrees + FanRules.minimumSpread)
+            startDegrees = min(startDegrees, fullDegrees - FanRules.minimumSpread)
+        }
+        defaults.set(rpm, forKey: "fan.rpm")
+        defaults.set(sensor.rawValue, forKey: "fan.sensor")
+        defaults.set(startDegrees, forKey: "fan.start")
+        defaults.set(fullDegrees, forKey: "fan.full")
+        if choice == .constant || choice == .sensor, !isBusy { apply(allowPrompt: true, revertTo: choice) }
+    }
+
+    /// Batron is quitting: give the fans back (the helper would within seconds anyway).
+    func releaseForQuit() {
+        guard available, choice != .auto else { return }
+        _ = PrivilegedHelper.runFan(["auto"], allowPrompt: false)
+    }
+
+    private func setChoice(_ value: Choice) {
+        choice = value
+        defaults.set(value.rawValue, forKey: "fan.choice")
+        schedule()
+    }
+
+    /// Sends the current choice to the helper. If that fails (the password prompt was cancelled, the
+    /// fans refused), the choice goes back to `revertTo`; the next reading then shows what is really
+    /// in force.
+    private func apply(allowPrompt: Bool, revertTo: Choice = .auto) {
+        let mode = self.mode
+        let arguments = mode == .auto ? ["auto"] : ["hold", String(ProcessInfo.processInfo.processIdentifier)] + mode.arguments
+        isBusy = true
+        error = nil
+        Task.detached {
+            let ok = PrivilegedHelper.runFan(arguments, allowPrompt: allowPrompt)
+            await MainActor.run {
+                self.isBusy = false
+                if !ok {
+                    self.setChoice(revertTo)
+                    if allowPrompt { self.error = "The fans weren't changed" }
+                }
+                self.refresh()
+            }
+        }
+    }
+}

@@ -130,6 +130,39 @@ struct HeavyAppCard: View {
 struct PowerByAppSection: View {
     let power: AppPowerSnapshot
     @Binding var collapsed: Bool
+    /// Called with the new window (seconds; 0 = now) when another one is picked.
+    var onWindow: (Int) -> Void = { _ in }
+    @AppStorage(AppPowerMonitor.windowKey) private var window = 60
+
+    static func windowTitle(_ seconds: Int) -> String {
+        seconds == 0 ? "Now" : seconds < 3600 ? "\(seconds / 60)m" : "\(seconds / 3600)h"
+    }
+
+    /// Over how long the figures are averaged: the shortest shows what is happening this moment,
+    /// the longest what has really been draining the battery.
+    private var windowPicker: some View {
+        HStack(spacing: 6) {
+            ForEach(AppPowerMonitor.windowChoices, id: \.self) { seconds in
+                let selected = window == seconds
+                Button {
+                    window = seconds
+                    onWindow(seconds)
+                } label: {
+                    Text(Self.windowTitle(seconds))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(selected ? Theme.background : Theme.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(selected ? Theme.textPrimary : Theme.glyphBackground))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(seconds == 0 ? "What each app is using right now (the last few seconds)"
+                                   : "Each app's average over the last \(seconds / 60) minute\(seconds == 60 ? "" : "s")")
+            }
+        }
+    }
 
     private static let maxRows = 6
 
@@ -154,6 +187,7 @@ struct PowerByAppSection: View {
         let shown = Array(listed.prefix(Self.maxRows))
         let rest = Array(listed.dropFirst(Self.maxRows))
         return VStack(alignment: .leading, spacing: 11) {
+            windowPicker
             if shown.isEmpty {
                 Text("Nothing is using much power right now")
                     .font(.system(size: 12))
@@ -199,7 +233,7 @@ struct PowerByAppSection: View {
             rows.append(("gearshape", "Other processor use", "System services and overhead", background))
         }
         if let chip = power.graphicsAndMemoryWatts, chip >= 0.1 {
-            rows.append(("memorychip", "Graphics & memory", "GPU, neural engine and memory", chip))
+            rows.append(("memorychip", "Graphics & memory", power.appsGraphicsWatts >= 0.1 ? "Memory, and graphics no app accounts for" : "GPU, neural engine and memory", chip))
         }
         if let other = power.everythingElseWatts, other >= 0.5 {
             rows.append(("display", "Screen & everything else",
@@ -210,10 +244,11 @@ struct PowerByAppSection: View {
     }
 
     private var footnote: String {
-        var text = "App figures are macOS's estimate of each app's processor energy over the last few minutes"
-        text += power.appScale > 1.01
-            ? ", scaled up to match the chip's own total (they run about a third low), and without graphics or the screen."
-            : ", without graphics or the screen."
+        let covered = Int(power.coveredSeconds.rounded())
+        let stretch = covered < 50 ? "\(max(1, covered)) seconds" : covered < 90 ? "minute" : "\(Int((power.coveredSeconds / 60).rounded())) minutes"
+        var text = "Each app's average over the last \(stretch): macOS's estimate of its processor energy"
+        if power.appScale > 1.01 { text += ", scaled up toward the chip's own total" }
+        text += power.chip != nil ? ", plus its share of the graphics chip's. The screen belongs to no app." : ", without graphics or the screen."
         if power.chip != nil { text += " The rest comes from the chip's own counters and the battery gauge." }
         if power.onBattery, let since = power.since {
             text += " Battery % counts since \(TimeText.clock(since))."
@@ -228,7 +263,11 @@ struct PowerByAppSection: View {
             let percent = app.usedWh / capacity * 100
             if percent >= 1 { parts.append("\(Int(percent.rounded()))% of battery") }
         }
-        if app.gpuBusy >= 0.15 { parts.append("GPU \(Int((app.gpuBusy * 100).rounded()))%") }
+        if app.gpuWatts >= 0.3 {
+            parts.append("\(Self.wattsLabel(app.gpuWatts)) of it graphics")
+        } else if app.gpuBusy >= 0.15 {
+            parts.append("GPU \(Int((app.gpuBusy * 100).rounded()))%")
+        }
         // A build tool's figure is mostly the compiler runs it started; say so, or it looks wrong.
         if app.startedShare >= 0.5 { parts.append("mostly what it started") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")

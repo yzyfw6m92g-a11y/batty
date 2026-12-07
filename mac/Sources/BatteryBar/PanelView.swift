@@ -24,11 +24,11 @@ final class MoreMenu: NSObject {
         menu.addItem(.separator())
 
         if PrivilegedHelper.isInstalled() {
-            let undo = NSMenuItem(title: "Ask for Password for Low Power & Stay Awake", action: #selector(uninstallHelper), keyEquivalent: "")
+            let undo = NSMenuItem(title: "Ask for Password for Low Power, Stay Awake & Fans", action: #selector(uninstallHelper), keyEquivalent: "")
             undo.target = self
             menu.addItem(undo)
         } else {
-            let setup = NSMenuItem(title: "Use Low Power & Stay Awake Without Password…", action: #selector(installHelper), keyEquivalent: "")
+            let setup = NSMenuItem(title: "Use Low Power, Stay Awake & Fans Without Password…", action: #selector(installHelper), keyEquivalent: "")
             setup.target = self
             menu.addItem(setup)
         }
@@ -99,6 +99,8 @@ struct BatteryPanelView: View {
     @AppStorage("bluetoothCollapsed") private var bluetoothCollapsed = false
     /// The "Power by app" list's caret. Folded until opened, to keep the panel short.
     @AppStorage("appsCollapsed") private var appsCollapsed = true
+    /// The fan card under the header, opened with the fan button.
+    @State private var fanOpen = CommandLine.arguments.contains("--fan-open")   // the flag is for previews
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -113,6 +115,10 @@ struct BatteryPanelView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 4)
                             .padding(.bottom, -6)
+                    }
+
+                    if fanOpen, store.fans.available, !custom.editing {
+                        FanCard(fans: store.fans)
                     }
 
                     if let mac = store.mac {
@@ -132,7 +138,7 @@ struct BatteryPanelView: View {
                     }
 
                     if !custom.editing {
-                        PowerByAppSection(power: store.appPower.snapshot, collapsed: $appsCollapsed)
+                        PowerByAppSection(power: store.appPower.snapshot, collapsed: $appsCollapsed) { store.appPower.setWindow(seconds: $0) }
                     }
 
                     let list = Customization.bluetoothList
@@ -238,10 +244,15 @@ struct BatteryPanelView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("Batteries:")
+            Text("Batron")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundColor(Theme.textPrimary)
             Spacer()
+            if store.fans.available {
+                FanButton(fans: store.fans, open: fanOpen) {
+                    withAnimation(.easeOut(duration: 0.15)) { fanOpen.toggle() }
+                }
+            }
             Button {
                 if custom.editing { custom.endEditing() } else { custom.editing = true }
             } label: {

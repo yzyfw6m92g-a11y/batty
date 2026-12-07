@@ -1,0 +1,175 @@
+import Foundation
+
+/// One fan as the controller reports it.
+public struct FanInfo: Equatable {
+    public let index: Int
+    public var rpm: Double
+    public var minimum: Double
+    public var maximum: Double
+    public var target: Double
+    /// True when something (Batron, or another fan app) has taken it over from macOS.
+    public var forced: Bool
+
+    public init(index: Int, rpm: Double, minimum: Double, maximum: Double, target: Double, forced: Bool) {
+        self.index = index; self.rpm = rpm; self.minimum = minimum; self.maximum = maximum
+        self.target = target; self.forced = forced
+    }
+}
+
+/// What a sensor-based fan speed follows: the hottest sensor of one kind.
+public enum FanSensor: String, CaseIterable, Identifiable {
+    case processor, graphics, battery
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .processor: return "Processor"
+        case .graphics: return "Graphics"
+        case .battery: return "Battery"
+        }
+    }
+
+    /// Whether a controller key is one of this kind's temperature sensors. `siliconKeys` is true when
+    /// the Mac has Apple silicon's per-core keys (then Intel's names mean other things).
+    func matches(_ key: String, siliconKeys: Bool) -> Bool {
+        switch self {
+        case .processor: return siliconKeys ? key.hasPrefix("Tp") || key.hasPrefix("Te") : key.hasPrefix("TC")
+        case .graphics: return siliconKeys ? key.hasPrefix("Tg") : key.hasPrefix("TG")
+        case .battery: return key.hasPrefix("TB") && key.hasSuffix("T")
+        }
+    }
+}
+
+/// How the fans are run.
+public enum FanMode: Equatable {
+    /// macOS decides.
+    case auto
+    /// One speed, held. Each fan keeps to its own limits.
+    case constant(rpm: Double)
+    /// Slowest at `start` degrees and below, fastest at `full` and above, in a straight line between.
+    case sensor(FanSensor, start: Double, full: Double)
+    /// Every fan at its top speed.
+    case fullBlast
+
+    /// The words the root helper takes (and `init(arguments:)` reads back).
+    public var arguments: [String] {
+        switch self {
+        case .auto: return ["auto"]
+        case .constant(let rpm): return ["constant", String(Int(rpm.rounded()))]
+        case .sensor(let sensor, let start, let full): return ["sensor", sensor.rawValue, String(Int(start.rounded())), String(Int(full.rounded()))]
+        case .fullBlast: return ["max"]
+        }
+    }
+
+    /// Strict: anything unexpected is refused (this runs as root).
+    public init?(arguments: [String]) {
+        guard let word = arguments.first else { return nil }
+        switch (word, arguments.count) {
+        case ("auto", 1): self = .auto
+        case ("max", 1): self = .fullBlast
+        case ("constant", 2):
+            guard let rpm = Double(arguments[1]), rpm.isFinite, rpm >= 0, rpm <= 20_000 else { return nil }
+            self = .constant(rpm: rpm)
+        case ("sensor", 4):
+            guard let sensor = FanSensor(rawValue: arguments[1]), let start = Double(arguments[2]), let full = Double(arguments[3]),
+                  FanRules.validCurve(start: start, full: full) else { return nil }
+            self = .sensor(sensor, start: start, full: full)
+        default: return nil
+        }
+    }
+}
+
+/// The arithmetic, apart from the hardware so it can be tested.
+public enum FanRules {
+    /// Sensor mode's temperatures must make sense: a real range, not one that would let the Mac cook.
+    public static let startRange: ClosedRange<Double> = 30...80
+    public static let fullRange: ClosedRange<Double> = 45...95
+    public static let minimumSpread = 10.0
+    /// Above this the fans are handed back to macOS whatever was asked: it knows how to protect the Mac.
+    public static let failsafeDegrees = 100.0
+
+    public static func validCurve(start: Double, full: Double) -> Bool {
+        startRange.contains(start) && fullRange.contains(full) && full - start >= minimumSpread
+    }
+
+    /// 0 (slowest) to 1 (fastest) for a temperature on a curve.
+    public static func fraction(temperature: Double, start: Double, full: Double) -> Double {
+        guard full > start else { return 1 }
+        return min(1, max(0, (temperature - start) / (full - start)))
+    }
+
+    /// The speed for one fan, inside its own limits. nil in auto mode (and for sensor mode with no reading:
+    /// then the caller should fall back to auto rather than guess).
+    public static func target(for mode: FanMode, fan: FanInfo, temperature: Double?) -> Double? {
+        let low = min(fan.minimum, fan.maximum), high = max(fan.minimum, fan.maximum)
+        switch mode {
+        case .auto: return nil
+        case .fullBlast: return high
+        case .constant(let rpm): return min(high, max(low, rpm))
+        case .sensor(_, let start, let full):
+            guard let temperature else { return nil }
+            return low + (high - low) * fraction(temperature: temperature, start: start, full: full)
+        }
+    }
+
+    /// Sensor mode doesn't chase every flicker: a new speed is only sent when it differs enough.
+    public static func worthChanging(from current: Double, to wanted: Double, fan: FanInfo) -> Bool {
+        abs(wanted - current) >= max(50, (fan.maximum - fan.minimum) * 0.03)
+    }
+}
+
+/// The fans and sensors of this Mac.
+public final class FanHardware {
+    private let smc: SMC
+    private var sensorKeys: [FanSensor: [String]] = [:]
+    public let fanCount: Int
+
+    /// nil on a Mac with no fans (a MacBook Air) or no readable controller.
+    public init?() {
+        guard let smc = SMC(), let count = smc.read("FNum")?.number, count >= 1, count <= 8 else { return nil }
+        self.smc = smc
+        fanCount = Int(count)
+    }
+
+    public func fans() -> [FanInfo] {
+        (0..<fanCount).compactMap { index in
+            guard let rpm = smc.read("F\(index)Ac")?.number,
+                  let minimum = smc.read("F\(index)Mn")?.number,
+                  let maximum = smc.read("F\(index)Mx")?.number, maximum > minimum, maximum > 0 else { return nil }
+            return FanInfo(index: index, rpm: rpm, minimum: minimum, maximum: maximum,
+                           target: smc.read("F\(index)Tg")?.number ?? rpm,
+                           forced: (smc.read("F\(index)Md")?.number ?? 0) >= 1)
+        }
+    }
+
+    /// The hottest sensor of a kind, in °C; nil when the Mac has none that read sensibly.
+    public func temperature(_ sensor: FanSensor) -> Double? {
+        if sensorKeys.isEmpty {
+            let temperatureKeys = smc.allKeys().filter { $0.hasPrefix("T") }
+            let silicon = temperatureKeys.contains { $0.hasPrefix("Tp") }
+            for kind in FanSensor.allCases {
+                sensorKeys[kind] = temperatureKeys.filter { kind.matches($0, siliconKeys: silicon) }
+            }
+        }
+        let readings = (sensorKeys[sensor] ?? []).compactMap { smc.read($0)?.number }.filter { $0 > 5 && $0 < 130 }
+        return readings.max()
+    }
+
+    /// Takes a fan over and sets its speed. Needs root. True when the controller took both.
+    public func force(_ fan: FanInfo, rpm: Double) -> Bool {
+        let wanted = min(max(fan.minimum, fan.maximum), max(min(fan.minimum, fan.maximum), rpm))
+        // Some Macs want a test flag raised before they accept manual mode; where the key exists, raise it.
+        if smc.read("Ftst") != nil, smc.read("Ftst")?.number != 1 { _ = smc.write("Ftst", number: 1) }
+        guard smc.write("F\(fan.index)Md", number: 1) else { return false }
+        return smc.write("F\(fan.index)Tg", number: wanted)
+    }
+
+    /// Hands every fan back to macOS. Needs root.
+    @discardableResult
+    public func releaseAll() -> Bool {
+        var ok = true
+        for index in 0..<fanCount where !smc.write("F\(index)Md", number: 0) { ok = false }
+        if smc.read("Ftst") != nil { _ = smc.write("Ftst", number: 0) }
+        return ok
+    }
+}

@@ -15,6 +15,9 @@ struct AppEntry: Identifiable, Equatable {
     /// Processor energy macOS attributes to it, averaged over the recent window (scaled up to the
     /// chip's own total where that is known: see `AppPowerTracker.appScaleLimit`).
     var watts: Double
+    /// The part of `watts` that is its share of the graphics chip's energy (the chip's own counter,
+    /// split by how long each app kept the graphics chip busy). 0 where the chip has no counters.
+    var gpuWatts: Double = 0
     /// Share of the graphics chip's time it used in that window (0...1).
     var gpuBusy: Double
     /// Energy used since the Mac was unplugged (or since Batron started), in watt-hours.
@@ -57,6 +60,10 @@ struct AppPowerSnapshot: Equatable {
     var chip: ChipWatts?
     /// How much the apps' figures were scaled up to match the chip's processor total (1 = not).
     var appScale = 1.0
+    /// Graphics-chip power that is counted inside the apps' figures (so not in "Graphics & memory").
+    var appsGraphicsWatts = 0.0
+    /// How many seconds the figures really cover (the chosen window, or less right after launch).
+    var coveredSeconds = 0.0
 
     /// Processor energy that belongs to no listed app: macOS itself, system services and the
     /// processes macOS doesn't let Batron look at. Only known with the chip's counters.
@@ -66,7 +73,7 @@ struct AppPowerSnapshot: Equatable {
     }
 
     /// Graphics, neural engine and memory, from the chip's counters.
-    var graphicsAndMemoryWatts: Double? { chip?.graphicsAndMemory }
+    var graphicsAndMemoryWatts: Double? { chip.map { max(0, $0.graphicsAndMemory - appsGraphicsWatts) } }
 
     /// What's left of the whole Mac's draw once the apps, and (when the chip's counters are
     /// available) the processor, graphics and memory are taken out: the screen, storage, ports,
@@ -306,6 +313,8 @@ enum PowerScanner {
 struct AppPowerTracker {
     /// How far back the averages look. A single burst doesn't make an app "heavy".
     static let windowSeconds: Double = 180
+    /// How much history is kept, for the longest window that can be shown.
+    static let historySeconds: Double = 900
     /// An app becomes heavy at this many watts, and stays heavy until it falls under the lower mark.
     static let heavyEnterWatts = 3.0
     static let heavyExitWatts = 2.0
@@ -363,6 +372,13 @@ struct AppPowerTracker {
         var chipJoules: ChipEnergy?
         /// Per app: the part of `joules` that came from processes it started and has already waited for.
         var startedJoules: [String: Double] = [:]
+        /// Per app: its share of the graphics chip's energy in the window (not part of `joules`).
+        var gpuJoules: [String: Double] = [:]
+        /// `systemJoules` came from the battery's charge counter (exact over minutes, but it moves in
+        /// steps of about 43 J, too coarse for a few seconds).
+        var systemFromCharge = false
+        /// The same stretch from the instant readings at both ends (volts x amps).
+        var instantJoules: Double?
     }
 
     /// The gauge's figures lag a plug or unplug by up to half a minute (right after unplugging, a
@@ -382,6 +398,14 @@ struct AppPowerTracker {
     private var since: Date?
     private var heavyID: String?
     private(set) var snapshot = AppPowerSnapshot()
+    /// The same over the fixed 3 minutes: what the heavy-app alert and the phones go by, whatever
+    /// window is on show.
+    private(set) var steady = AppPowerSnapshot()
+    /// How far back `snapshot` looks: 0 means only the newest reading.
+    private(set) var displaySeconds: Double = AppPowerTracker.windowSeconds
+    private var usedGPUJoules: [String: Double] = [:]
+    private var latestReading: PowerReading?
+    private var latestSelfID: String?
     /// What was thrown away and why, for the log (see AppPowerMonitor).
     private var rejections: [String] = []
 
@@ -392,6 +416,12 @@ struct AppPowerTracker {
 
     private mutating func reject(_ message: String) {
         if rejections.count < 10 { rejections.append(message) }
+    }
+
+    /// Chooses the window on show and redoes the figures for it at once.
+    mutating func setDisplay(seconds: Double) {
+        displaySeconds = max(0, min(Self.historySeconds, seconds))
+        if let latestReading { refreshSnapshots(latest: latestReading, selfID: latestSelfID) }
     }
 
     /// Feed one reading. The first only sets the baseline.
@@ -489,13 +519,15 @@ struct AppPowerTracker {
         }
 
         var gpuSeconds: [String: Double] = [:]
+        var gpuSecondsOfAll = 0.0   // also processes that belong to no listed app
         for (pid, now) in reading.gpuNS {
-            guard let group = reading.groups[pid] else { continue }
-            names[group.id] = group
             let delta: UInt64
             if let old = before.gpuNS[pid], now >= old { delta = now - old } else { delta = 0 }
             guard delta > 0 else { continue }
             let busy = Double(delta) / 1e9
+            if busy <= seconds * 32 { gpuSecondsOfAll += busy }
+            guard let group = reading.groups[pid] else { continue }
+            names[group.id] = group
             // Graphics time can't outrun the clock by more than the number of engines.
             guard busy <= seconds * 32 else {
                 reject("ignored an impossible graphics time for \(group.name): \(delta) ns in \(Int(seconds)) s")
@@ -509,21 +541,24 @@ struct AppPowerTracker {
         // Otherwise, or if the counter misbehaves: the instant readings at both ends.
         // A figure that can't be real is skipped (the window then has no system figure), never used.
         var systemJoules: Double?
+        var systemFromCharge = false, instantJoules: Double?
         if gaugeSettled, before.onBattery, reading.onBattery,
            let chargeOld = before.chargeMilliampHours, let chargeNow = reading.chargeMilliampHours,
            let voltsOld = before.batteryMillivolts, let voltsNow = reading.batteryMillivolts {
             let joules = (chargeOld - chargeNow) * (voltsOld + voltsNow) / 2 / 1000 * 3.6
             if joules >= 0 && joules / seconds <= Self.maxPlausibleWatts {
                 systemJoules = joules
+                systemFromCharge = true
             } else {
                 reject("ignored a battery charge counter that moved \(chargeOld) -> \(chargeNow) mAh in \(Int(seconds)) s on battery")
             }
         }
-        if gaugeSettled, systemJoules == nil, let now = reading.loadNowWatts {
+        if gaugeSettled, let now = reading.loadNowWatts {
             if now > 0 && now <= Self.maxPlausibleWatts {
                 let start = before.loadNowWatts.flatMap { $0 > 0 && $0 <= Self.maxPlausibleWatts ? $0 : nil } ?? now
-                systemJoules = (start + now) / 2 * seconds
-            } else {
+                instantJoules = (start + now) / 2 * seconds
+                if systemJoules == nil { systemJoules = instantJoules }
+            } else if systemJoules == nil {
                 reject("ignored an impossible instant load: \(now) W")
             }
         }
@@ -542,26 +577,61 @@ struct AppPowerTracker {
             }
         }
 
+        // The graphics chip's energy, shared out by how long each app kept it busy. (A share of it
+        // goes to processes with no app, like the window server when it can't be read: that stays
+        // in "Graphics & memory".)
+        var gpuJoules: [String: Double] = [:]
+        if let chipJoules, chipJoules.gpu > 0, gpuSecondsOfAll > 0 {
+            for (id, busy) in gpuSeconds { gpuJoules[id] = chipJoules.gpu * min(1, busy / gpuSecondsOfAll) }
+        }
+
         windows.append(Window(end: reading.time, seconds: seconds, joules: joules, gpuSeconds: gpuSeconds,
                               systemJoules: systemJoules, onBattery: reading.onBattery, chipJoules: chipJoules,
-                              startedJoules: startedJoules))
-        windows.removeAll { reading.time.timeIntervalSince($0.end) > Self.windowSeconds }
+                              startedJoules: startedJoules, gpuJoules: gpuJoules,
+                              systemFromCharge: systemFromCharge, instantJoules: instantJoules))
+        windows.removeAll { reading.time.timeIntervalSince($0.end) > Self.historySeconds }
 
         // "Since unplugged": counts only while on battery, starts over after a charge.
         if reading.onBattery {
             if since == nil { since = before.time }
             for (id, j) in joules { usedJoules[id, default: 0] += j }
             for (id, j) in startedJoules { usedStartedJoules[id, default: 0] += j }
+            for (id, j) in gpuJoules { usedGPUJoules[id, default: 0] += j }
         } else {
             since = nil
             usedJoules.removeAll()
             usedStartedJoules.removeAll()
+            usedGPUJoules.removeAll()
         }
 
-        snapshot = makeSnapshot(latest: reading, selfID: selfID)
+        latestReading = reading
+        latestSelfID = selfID
+        refreshSnapshots(latest: reading, selfID: selfID)
     }
 
-    private mutating func makeSnapshot(latest: PowerReading, selfID: String?) -> AppPowerSnapshot {
+    /// The alert is always judged on the steady 3 minutes, so it doesn't change with the window on show.
+    private mutating func refreshSnapshots(latest: PowerReading, selfID: String?) {
+        var steady = makeSnapshot(latest: latest, seconds: Self.windowSeconds)
+        steady.heavy = pickHeavy(apps: steady.apps, systemWatts: steady.systemWatts, gpuUtilization: latest.gpuUtilization,
+                                 onBattery: latest.onBattery, selfID: selfID)
+        self.steady = steady
+        if displaySeconds == Self.windowSeconds {
+            snapshot = steady
+        } else {
+            var shown = makeSnapshot(latest: latest, seconds: displaySeconds)
+            shown.heavy = steady.heavy
+            snapshot = shown
+        }
+    }
+
+    private func makeSnapshot(latest: PowerReading, seconds: Double) -> AppPowerSnapshot {
+        // The newest readings that reach back `seconds` (always at least the newest one).
+        // A reading counts when the stretch it covers starts inside the window (a second's slack for
+        // timers that fire a little early or late).
+        let newest = self.windows.last?.end
+        let windows = self.windows.filter {
+            $0.end == newest || latest.time.timeIntervalSince($0.end) + $0.seconds <= seconds + 1
+        }
         let span = windows.reduce(0) { $0 + $1.seconds }
         guard span > 0 else { return AppPowerSnapshot() }
 
@@ -569,12 +639,17 @@ struct AppPowerTracker {
         var started: [String: Double] = [:]
         var gpu: [String: Double] = [:]
         var system = 0.0, systemSeen = 0.0
+        var chargeSeconds = 0.0, instant = 0.0, instantSeen = 0.0
+        var gpuJoules: [String: Double] = [:]
         var chip = ChipEnergy(), chipSeen = 0.0, liveWithChip = 0.0, startedWithChip = 0.0
         for window in windows {
             for (id, j) in window.joules { joules[id, default: 0] += j }
             for (id, g) in window.gpuSeconds { gpu[id, default: 0] += g }
             for (id, j) in window.startedJoules { started[id, default: 0] += j }
             if let s = window.systemJoules { system += s; systemSeen += window.seconds }
+            if window.systemFromCharge { chargeSeconds += window.seconds }
+            if let i = window.instantJoules { instant += i; instantSeen += window.seconds }
+            for (id, j) in window.gpuJoules { gpuJoules[id, default: 0] += j }
             if let c = window.chipJoules {
                 chip.cpu += c.cpu; chip.gpu += c.gpu; chip.neural += c.neural; chip.memory += c.memory
                 chipSeen += window.seconds
@@ -601,25 +676,31 @@ struct AppPowerTracker {
         // Only what's still running: an app that was quit stops being listed or called out at once,
         // though its energy still counts in the totals for the window it was running in.
         let running = Set(latest.groups.values.map(\.id))
+        // An app's graphics share is spread over the stretch the chip's counters cover.
+        func gpuWatts(_ id: String) -> Double { chipSeen > 0 ? (gpuJoules[id] ?? 0) / chipSeen : 0 }
         var apps: [AppEntry] = joules.compactMap { id, j in
-            let watts = scaled(j, started: started[id] ?? 0) / span
+            let graphics = gpuWatts(id)
+            let watts = scaled(j, started: started[id] ?? 0) / span + graphics
             let gpuBusy = min(1, (gpu[id] ?? 0) / span)
             guard running.contains(id), watts >= Self.listFloorWatts || gpuBusy >= 0.05,
                   let group = names[id] else { return nil }
-            return AppEntry(id: id, name: group.name, path: group.path, watts: watts, gpuBusy: gpuBusy,
-                            usedWh: scaled(usedJoules[id] ?? 0, started: usedStartedJoules[id] ?? 0) / 3600,
+            return AppEntry(id: id, name: group.name, path: group.path, watts: watts, gpuWatts: graphics, gpuBusy: gpuBusy,
+                            usedWh: (scaled(usedJoules[id] ?? 0, started: usedStartedJoules[id] ?? 0) + (usedGPUJoules[id] ?? 0)) / 3600,
                             startedShare: j > 0 ? min(1, (started[id] ?? 0) / j) : 0)
         }
         // Apps that only used the graphics chip (no processor energy to speak of) still count.
         for (id, g) in gpu where joules[id] == nil && g / span >= 0.05 {
             guard running.contains(id), let group = names[id] else { continue }
-            apps.append(AppEntry(id: id, name: group.name, path: group.path, watts: 0,
-                                 gpuBusy: min(1, g / span), usedWh: 0))
+            apps.append(AppEntry(id: id, name: group.name, path: group.path, watts: gpuWatts(id), gpuWatts: gpuWatts(id),
+                                 gpuBusy: min(1, g / span), usedWh: (usedGPUJoules[id] ?? 0) / 3600))
         }
         apps.sort { ($0.watts, $0.gpuBusy) > ($1.watts, $1.gpuBusy) }
 
         let appsWatts = scaled(joules.values.reduce(0, +), started: started.values.reduce(0, +)) / span
         var systemWatts: Double? = systemSeen > 0 ? system / systemSeen : nil
+        // Under a minute of charge-counter data the counter's steps are too coarse (one step is
+        // about 43 J: 4 W over ten seconds): the instant readings are the better figure then.
+        if chargeSeconds < 60, instantSeen > 0 { systemWatts = instant / instantSeen }
         if let w = systemWatts, !(w.isFinite && w > 0 && w <= Self.maxPlausibleWatts) { systemWatts = nil }
         let onBattery = latest.onBattery
 
@@ -634,9 +715,9 @@ struct AppPowerTracker {
             // "Background" is measured against the apps over the very same windows as the chip.
             result.appsWatts = (liveWithChip * scale + startedWithChip) / chipSeen
             result.appScale = scale
+            result.appsGraphicsWatts = gpuJoules.values.reduce(0, +) / chipSeen
         }
-        result.heavy = pickHeavy(apps: apps, systemWatts: systemWatts, gpuUtilization: latest.gpuUtilization,
-                                 onBattery: onBattery, selfID: selfID)
+        result.coveredSeconds = span
         return result
     }
 
@@ -674,33 +755,81 @@ struct AppPowerTracker {
         startedRates.removeAll()
         windows.removeAll()
         usedJoules.removeAll()
+        usedStartedJoules.removeAll()
+        usedGPUJoules.removeAll()
+        latestReading = nil
         since = nil
         heavyID = nil
         snapshot = AppPowerSnapshot()
+        steady = AppPowerSnapshot()
     }
 }
 
 // MARK: - Running it
 
-/// Samples every minute in the background (a sweep costs about 2 ms) and again whenever the
-/// panel opens or refresh is pressed.
+/// Samples every 15 seconds in the background and every 5 while the panel is open (a sweep costs a
+/// few milliseconds), once a minute in Low Power Mode, and whenever refresh is pressed. Short-lived
+/// processes are caught through their parents' totals whatever the pace, so the pace only sets how
+/// fine the "Now" figure is, not how much is counted.
 @MainActor
 final class AppPowerMonitor: ObservableObject {
+    /// The windows the panel offers, in seconds (0 = only the newest reading).
+    static let windowChoices: [Int] = [0, 60, 300, 900]
+    static let windowKey = "powerWindowSeconds"
+    static var chosenWindow: Int {
+        let stored = UserDefaults.standard.object(forKey: windowKey) as? Int
+        return stored.flatMap { windowChoices.contains($0) ? $0 : nil } ?? 60
+    }
+
     @Published private(set) var snapshot = AppPowerSnapshot()
+    /// The steady 3-minute picture: what phones are told, whatever window is on show here.
+    private(set) var steady = AppPowerSnapshot()
 
     private var tracker = AppPowerTracker()
     private var timer: Timer?
+    private var watching = false
     private var lastSample = Date.distantPast
     private let queue = DispatchQueue(label: "batron.app-power", qos: .utility)
     /// Batron's own bundle path, so it never accuses itself.
     private let selfID = Bundle.main.bundlePath
 
     func start() {
+        tracker.setDisplay(seconds: Double(Self.chosenWindow))
         sample(force: true)
-        let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.sample(force: true) }
+        schedule()
+    }
+
+    /// The panel is open (true) or closed: sample faster while someone is looking.
+    func setWatching(_ on: Bool) {
+        guard watching != on else { return }
+        watching = on
+        schedule()
+        if on {
+            publish()
+            sample(force: false)
         }
-        timer.tolerance = 10
+    }
+
+    /// The window the list shows changed: redo the figures now, from the readings already kept.
+    func setWindow(seconds: Int) {
+        UserDefaults.standard.set(seconds, forKey: Self.windowKey)
+        tracker.setDisplay(seconds: Double(seconds))
+        publish()
+    }
+
+    private func schedule() {
+        timer?.invalidate()
+        let interval: TimeInterval = watching ? 5 : ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : 15
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.sample(force: true)
+                // Low Power Mode may have been switched since: keep the pace right.
+                let wanted: TimeInterval = self.watching ? 5 : ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : 15
+                if wanted != interval { self.schedule() }
+            }
+        }
+        timer.tolerance = interval / 5
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -710,7 +839,7 @@ final class AppPowerMonitor: ObservableObject {
 
     private func sample(force: Bool) {
         let now = Date()
-        guard force || now.timeIntervalSince(lastSample) >= 8 else { return }
+        guard now.timeIntervalSince(lastSample) >= (force ? 2 : 4) else { return }
         lastSample = now
         queue.async { [weak self] in
             let reading = PowerScanner.read(now: now)
@@ -718,13 +847,21 @@ final class AppPowerMonitor: ObservableObject {
                 guard let self else { return }
                 self.tracker.ingest(reading, selfID: self.selfID)
                 for message in self.tracker.takeRejections() { Diagnostics.log(message) }
-                if self.tracker.snapshot != self.snapshot { self.snapshot = self.tracker.snapshot }
+                self.publish()
             }
         }
     }
 
+    private func publish() {
+        steady = tracker.steady
+        // With the panel closed nobody sees the list: only the alert (shown on phones and the
+        // widget too) is worth redrawing for. The rest catches up when the panel opens.
+        guard watching || tracker.snapshot.heavy != snapshot.heavy || !snapshot.available else { return }
+        if tracker.snapshot != snapshot { snapshot = tracker.snapshot }
+    }
+
     /// Test and preview hook.
-    func setSnapshot(_ value: AppPowerSnapshot) { snapshot = value }
+    func setSnapshot(_ value: AppPowerSnapshot) { snapshot = value; steady = value }
 }
 
 extension AppPowerSnapshot {

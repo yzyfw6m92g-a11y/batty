@@ -5,6 +5,40 @@ import Foundation
 enum PrivilegedHelper {
     static let awakeHelper = "/usr/local/libexec/batterybar-awake"
 
+    /// The root-owned copy of the fan helper (the app's own copy can't be trusted with a no-password
+    /// rule: anyone could swap it).
+    static let fanHelper = "/usr/local/libexec/batron-fan"
+    /// Raised whenever the helper's commands change, so an older installed copy is replaced.
+    static let fanHelperVersion = "1"
+
+    private static var bundledFanHelper: String? {
+        Bundle.main.url(forAuxiliaryExecutable: "batron-fan")?.path
+    }
+
+    /// The installed fan helper is there and speaks this app's version (asking needs no root).
+    static func fanHelperCurrent() -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: fanHelper)
+        process.arguments = ["version"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return false }
+        let text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        process.waitUntilExit()
+        return text.trimmingCharacters(in: .whitespacesAndNewlines) == fanHelperVersion
+    }
+
+    /// Runs the fan helper as root. Without a password when it's set up; otherwise (if allowed) one
+    /// admin prompt that installs it and runs the command, so it's the last time macOS asks.
+    static func runFan(_ arguments: [String], allowPrompt: Bool) -> Bool {
+        if fanHelperCurrent(), runWithoutPassword([fanHelper] + arguments) { return true }
+        guard allowPrompt, let setup = Bundle.main.path(forResource: "helper-setup", ofType: "sh"),
+              let awake = Bundle.main.path(forResource: "awake", ofType: "sh"), let fan = bundledFanHelper else { return false }
+        let script = "/bin/sh \"$0\" install \"$1\" \"$2\" \"$3\" >/dev/null 2>&1; shift 4; exec \"$@\""
+        return runWithPrompt(["/bin/sh", "-c", script, setup, NSUserName(), awake, fan, "--", fanHelper] + arguments)
+    }
+
     /// True when the no-password rule is installed.
     static func isInstalled() -> Bool {
         run("/usr/bin/sudo", ["-n", "-l", "/usr/bin/pmset", "-a", "lowpowermode", "1"]) == 0
@@ -31,14 +65,15 @@ enum PrivilegedHelper {
             return runWithPrompt(arguments)
         }
         // sh -c 'setup install user awake; exec "$@"' — the setup failing never blocks the action.
-        let script = "/bin/sh \"$0\" install \"$1\" \"$2\" >/dev/null 2>&1; shift 3; exec \"$@\""
-        return runWithPrompt(["/bin/sh", "-c", script, setup, NSUserName(), awake, "--"] + arguments)
+        let fan = bundledFanHelper ?? ""
+        let script = "/bin/sh \"$0\" install \"$1\" \"$2\" \"$3\" >/dev/null 2>&1; shift 4; exec \"$@\""
+        return runWithPrompt(["/bin/sh", "-c", script, setup, NSUserName(), awake, fan, "--"] + arguments)
     }
 
     static func install() -> Bool {
         guard let setup = Bundle.main.path(forResource: "helper-setup", ofType: "sh"),
               let awake = Bundle.main.path(forResource: "awake", ofType: "sh") else { return false }
-        return runWithPrompt(["/bin/sh", setup, "install", NSUserName(), awake])
+        return runWithPrompt(["/bin/sh", setup, "install", NSUserName(), awake, bundledFanHelper ?? ""])
     }
 
     static func uninstall() -> Bool {

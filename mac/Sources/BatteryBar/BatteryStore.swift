@@ -22,6 +22,8 @@ final class BatteryStore: ObservableObject {
     /// Set by the app: asks connected phones/tablets to report right now.
     var requestPhoneReports: (() -> Void)?
     let awake = AwakeController()
+    let fans = FanController()
+    private var fansForward: AnyCancellable?
     private var awakeForward: AnyCancellable?
     /// Which apps are using the power (sampled in the background; see AppPower.swift).
     let appPower = AppPowerMonitor()
@@ -41,6 +43,7 @@ final class BatteryStore: ObservableObject {
         self.phones = phones ?? PhoneSnapshot.loadAll()
         awakeForward = awake.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         appPowerForward = appPower.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        fansForward = fans.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
     /// The level the menu bar icon shows: the Mac's own battery, or (on a desktop Mac) the lowest
@@ -60,6 +63,7 @@ final class BatteryStore: ObservableObject {
         widgetHealth.reload = { [weak self] in self?.reloadWidgetNow() }
         widgetHealth.tidyAtLaunch()
         appPower.start()
+        fans.start()
         refreshPowerSources()
         Task { await refresh() }
 
@@ -309,7 +313,7 @@ final class BatteryStore: ObservableObject {
 
     /// The Mac's power picture as the phone shows it: the top apps, and the heavy one if any.
     private func powerWire() -> WirePower? {
-        let power = appPower.snapshot
+        let power = appPower.steady
         guard power.available else { return nil }
         func percent(_ fraction: Double?) -> Int? {
             guard let fraction, fraction >= 0.05 else { return nil }

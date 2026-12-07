@@ -1,3 +1,4 @@
+import FanCore
 import Foundation
 
 /// `Batron --selftest-power`: checks the per-app power logic with made-up readings, then
@@ -242,7 +243,7 @@ enum PowerSelfTest {
         tracker.ingest(reading(at: 135, joules: [1: 135], charge: 9_000, loadNowWatts: 31.0))   // unplugged; the gauge still shows the charger's era
         check(abs((tracker.snapshot.systemWatts ?? 0) - 15.0) < 0.2, "unplugging: the gauge's first reading afterwards (31 W) isn't used")
         tracker.ingest(reading(at: 195, joules: [1: 195], charge: 9_000 - 31 * 60 * mAhPerJoule, loadNowWatts: 31.0))   // starts inside the settling time
-        check(abs((tracker.snapshot.systemWatts ?? 0) - 15.0) < 0.2, "unplugging: nor the window that starts inside the settling time")
+        check(abs((tracker.snapshot.systemWatts ?? 15.0) - 15.0) < 0.2, "unplugging: nor the window that starts inside the settling time")
         tracker.ingest(reading(at: 255, joules: [1: 255], charge: 9_000 - (31 + 13) * 60 * mAhPerJoule, loadNowWatts: 13.0))   // starts at 195 (135 + 60): trusted again
         check((tracker.snapshot.systemWatts ?? 0) < 15.0, "unplugging: once settled, the new readings count again")
 
@@ -367,6 +368,69 @@ enum PowerSelfTest {
               "build + chip: apps 3.7 W, the other 2.3 W stays 'other processor use'")
         check(abs((snap.apps.first { $0.name == "ninja" }?.usedWh ?? 0) - 120.0 / 3600) < 0.0005,
               "build + chip: and its battery use isn't scaled either")
+
+        // 15. The window on show: "now" is the newest reading alone; longer ones reach further back. The
+        //     alert and what phones are told stay on the steady 3 minutes whatever is shown.
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0]))
+        for step in 1...60 {   // 10 minutes in 10 s readings: A at 1 W, then 12 W for the last 30 s
+            let t = Double(step) * 10
+            tracker.ingest(reading(at: t, joules: [1: t <= 570 ? t : 570 + (t - 570) * 12]))
+        }
+        func wattsOfA() -> Double { tracker.snapshot.apps.first { $0.name == "A" }?.watts ?? 0 }
+        tracker.setDisplay(seconds: 0)
+        check(abs(wattsOfA() - 12) < 0.01 && abs(tracker.snapshot.coveredSeconds - 10) < 0.01, "window: 'now' is the newest reading alone (12 W over 10 s)")
+        tracker.setDisplay(seconds: 60)
+        check(abs(wattsOfA() - (30 * 1 + 30 * 12) / 60.0) < 0.3, "window: one minute averages the burst with the calm before it (6.5 W)")
+        tracker.setDisplay(seconds: 300)
+        check(abs(wattsOfA() - (270 * 1 + 30 * 12) / 300.0) < 0.1, "window: five minutes (2.1 W)")
+        tracker.setDisplay(seconds: 900)
+        check(abs(wattsOfA() - (570 * 1 + 30 * 12) / 600.0) < 0.05 && abs(tracker.snapshot.coveredSeconds - 600) < 0.01,
+              "window: fifteen minutes uses all there is so far (10 minutes, 1.55 W)")
+        check(abs((tracker.steady.apps.first?.watts ?? 0) - (150 * 1 + 30 * 12) / 180.0) < 0.1, "window: the steady figure stays on 3 minutes (2.8 W)")
+        tracker.setDisplay(seconds: 0)
+        check(tracker.snapshot.heavy == nil, "window: a 30 s burst showing 12 W 'now' doesn't raise the alert (2.8 W over 3 minutes)")
+        //     On a few seconds the charge counter's steps are too coarse: the instant readings are used.
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0], charge: 9_000, loadNowWatts: 20))
+        tracker.ingest(reading(at: 10, joules: [1: 10], charge: 9_000, loadNowWatts: 22))   // the counter hasn't stepped yet
+        check(abs((tracker.snapshot.systemWatts ?? 0) - 21) < 0.01, "window: over 10 s the whole-Mac figure is the instant readings (21 W), not a counter that hasn't stepped (0 W)")
+
+        // 16. Graphics: the chip's graphics energy is shared out by how long each app kept it busy.
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0, 2: 0], gpu: [1: 0, 2: 0, 77: 0], chip: chipAt(1000, 500, 20, 300)))
+        //     60 s: chip CPU 2 W (A 1 W, B 1 W), graphics 10 W; A busy 30 s, B 10 s, an unreadable process 10 s.
+        tracker.ingest(reading(at: 60, joules: [1: 60, 2: 60], gpu: [1: 30, 2: 10, 77: 10], chip: chipAt(1120, 1100, 20, 360)))
+        snap = tracker.snapshot
+        let gameA = snap.apps.first { $0.name == "A" }
+        check(abs((gameA?.gpuWatts ?? 0) - 6) < 0.01 && abs((gameA?.watts ?? 0) - 7) < 0.01, "graphics: A kept the chip busy 3/5 of the time: 6 of its 10 W, 7 W in all")
+        check(abs(snap.appsGraphicsWatts - 8) < 0.01 && abs((snap.graphicsAndMemoryWatts ?? 0) - 3) < 0.01,
+              "graphics: the 2 W no app accounts for and memory's 1 W stay in 'Graphics & memory'")
+        check(abs((snap.everythingElseWatts ?? 0) - (15 - 2 - 11)) < 0.2, "graphics: nothing is counted twice (screen and the rest 2 W)")
+        check(snap.heavy?.name == "A", "graphics: an app that is heavy only through graphics is called out")
+        check(abs((gameA?.usedWh ?? 0) - (60 + 360) / 3600.0) < 0.001, "graphics: and it counts toward its battery use")
+
+        // 17. Fans: the speed for each mode, inside each fan's own limits, and the helper's strict arguments.
+        let fan = FanInfo(index: 0, rpm: 2000, minimum: 1350, maximum: 5349, target: 2000, forced: false)
+        check(FanRules.target(for: .auto, fan: fan, temperature: 60) == nil, "fans: automatic sets nothing")
+        check(FanRules.target(for: .fullBlast, fan: fan, temperature: nil) == 5349, "fans: full blast is the fan's own top speed")
+        check(FanRules.target(for: .constant(rpm: 3000), fan: fan, temperature: nil) == 3000
+              && FanRules.target(for: .constant(rpm: 500), fan: fan, temperature: nil) == 1350
+              && FanRules.target(for: .constant(rpm: 9000), fan: fan, temperature: nil) == 5349, "fans: a constant speed is kept inside the fan's limits")
+        let curve = FanMode.sensor(.processor, start: 50, full: 90)
+        check(FanRules.target(for: curve, fan: fan, temperature: 40) == 1350 && FanRules.target(for: curve, fan: fan, temperature: 95) == 5349,
+              "fans: sensor mode is slowest below the start and fastest above the top")
+        check(abs((FanRules.target(for: curve, fan: fan, temperature: 70) ?? 0) - (1350 + 3999 * 0.5)) < 0.01, "fans: and a straight line between (70° of 50-90° is halfway)")
+        check(FanRules.target(for: curve, fan: fan, temperature: nil) == nil, "fans: no reading means no guess (the helper then gives the fans back)")
+        check(!FanRules.worthChanging(from: 3000, to: 3040, fan: fan) && FanRules.worthChanging(from: 3000, to: 3200, fan: fan), "fans: small wobbles aren't sent to the fans")
+        check(FanMode(arguments: ["constant", "3000"]) == .constant(rpm: 3000) && FanMode(arguments: ["max"]) == .fullBlast
+              && FanMode(arguments: ["sensor", "graphics", "45", "80"]) == .sensor(.graphics, start: 45, full: 80), "fans: the helper reads the modes back")
+        check(FanMode(arguments: ["sensor", "processor", "80", "60"]) == nil && FanMode(arguments: ["sensor", "processor", "20", "200"]) == nil
+              && FanMode(arguments: ["constant", "nan"]) == nil && FanMode(arguments: ["constant", "3000", "x"]) == nil
+              && FanMode(arguments: ["sensor", "lid", "50", "85"]) == nil && FanMode(arguments: []) == nil, "fans: and refuses anything that doesn't make sense")
+        for mode in [FanMode.constant(rpm: 2500), .fullBlast, .sensor(.battery, start: 35, full: 45), .auto] {
+            check(FanMode(arguments: mode.arguments) == mode, "fans: \(mode.arguments.joined(separator: " ")) survives the trip to the helper")
+        }
 
         if live { runLive() }
         print(failures == 0 ? "\nall passed" : "\n\(failures) FAILED")

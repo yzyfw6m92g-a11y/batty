@@ -15,7 +15,7 @@ if [ "$MODE" = "--universal" ] || [ "$MODE" = "--dmg" ]; then
     swift build -c release --arch x86_64
     BIN=".build/universal"
     mkdir -p "$BIN"
-    for product in BatteryBar BatteryWidget; do
+    for product in BatteryBar BatteryWidget BatronFan; do
         lipo -create -output "$BIN/$product" \
             ".build/arm64-apple-macosx/release/$product" ".build/x86_64-apple-macosx/release/$product"
     done
@@ -28,6 +28,9 @@ APP="Batron.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 cp "$BIN/BatteryBar" "$APP/Contents/MacOS/Batron"
+# The fan helper: the one part that runs as root (helper-setup.sh installs a root-owned copy).
+cp "$BIN/BatronFan" "$APP/Contents/MacOS/batron-fan"
+codesign --force --sign - "$APP/Contents/MacOS/batron-fan"
 cp Info.plist "$APP/Contents/Info.plist"
 mkdir -p "$APP/Contents/Resources"
 cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"

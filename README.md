@@ -21,11 +21,19 @@ the Windows system tray, and puts the same list on your Android home screen.
   a Mac, a "Power by app" list shows which apps use the most, in watts, and a red **Heavy drain**
   card appears at the top whenever one app is hogging the battery, with no clicking. Phones and
   tablets show the same card for the Mac, and the Mac shows one for an app hogging a phone or
-  tablet (see Android below). Apple silicon only: the numbers are the processor
-  energy macOS measures for each app (graphics and the screen show up as "everything else").
+  tablet (see Android below). Pick how far back the list looks: **Now** (the last few seconds),
+  **1m**, **5m** or **15m**, to tell a short burst from what is really draining the battery.
+  Apple silicon only: each app's figure is the processor energy macOS measures for it (including
+  the short-lived programs it runs, like a build's compilers) plus its share of the graphics
+  chip's energy; the screen and the rest are listed separately.
+- **Fans (Mac).** A fan button next to Edit shows fan speeds and temperatures, and can hold the
+  fans at a constant speed, make them follow a temperature sensor (processor, graphics or
+  battery) between two temperatures you choose, or run them at full blast. Changing fan speeds
+  needs an administrator's password once. Batron gives the fans back to macOS when it quits, and
+  if the processor passes 100 °C.
 - **Yours to arrange.** Rename batteries, drag them into your order, hide the ones you don't care
   about, and fold the Bluetooth section away.
-- **Stay Awake.** Keep the computer from sleeping for 15 minutes, an hour, six hours, or until the
+- **Stay Awake.** Keep the computer from sleeping for 15 minutes, an hour, a few hours, or until the
   battery runs low. On a Mac it keeps running with the lid closed.
 - **Android widget.** The list on your home screen, in any size, with the same names and order.
 - **Private.** Devices talk directly to your computer over your home Wi‑Fi, or over

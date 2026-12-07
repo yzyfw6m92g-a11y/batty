@@ -88,7 +88,7 @@
         <receiver
             android:name=".BatteryWidget"
             android:exported="false"
-            android:label="Batteries">
+            android:label="Batron">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

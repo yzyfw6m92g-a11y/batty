@@ -381,7 +381,7 @@ public class MainActivity extends Activity {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(4), 0, 0, dp(6));
 
-        TextView title = text("Batteries:", 26, TEXT, true);
+        TextView title = text("Batron", 26, TEXT, true);
         bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         editButton = text(editing ? "Done" : "Edit", 14, editing ? BG : TEXT, true);

@@ -40,6 +40,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let remoteServer = PhoneServer(remoteToken: RemoteToken.value)
     private var status: StatusController?
 
+    /// Quitting gives the fans back to macOS.
+    func applicationWillTerminate(_ notification: Notification) {
+        store.fans.releaseForQuit()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         FormerName.carryOver()
         enableLoginItemOnFirstInstall()
@@ -87,6 +92,10 @@ func renderPreview(to path: String, live: Bool) async {
         store = BatteryStore.sample(lowPower: CommandLine.arguments.contains("--lowpower"),
                                     heavy: !CommandLine.arguments.contains("--no-heavy"))
         if CommandLine.arguments.contains("--awake") { store.awake.previewOn(.hour1) }
+        if let flag = CommandLine.arguments.first(where: { $0.hasPrefix("--fan-mode=") }),
+           let choice = FanController.Choice(rawValue: String(flag.dropFirst("--fan-mode=".count))) { store.fans.preview(choice) }
+        store.fans.refresh()
+        try? await Task.sleep(nanoseconds: 700_000_000)
         if CommandLine.arguments.contains("--expand-apps") { UserDefaults.standard.set(false, forKey: "appsCollapsed") }
     }
     var png: Data?
@@ -172,6 +181,14 @@ if arguments.contains("--repair-widget") {
 }
 if arguments.contains("--selftest-power") {
     exit(PowerSelfTest.run(live: arguments.contains("--live")))
+}
+if arguments.contains("--time-sweep") {
+    // How long one look at every process takes (it runs every 5-15 s).
+    _ = PowerScanner.read()
+    let started = Date()
+    for _ in 0..<20 { _ = PowerScanner.read() }
+    print(String(format: "one sweep: %.1f ms", Date().timeIntervalSince(started) / 20 * 1000))
+    exit(0)
 }
 if let index = arguments.firstIndex(of: "--render-icon"), index + 1 < arguments.count {
     MainActor.assumeIsolated { renderIcons(to: arguments[index + 1]) }

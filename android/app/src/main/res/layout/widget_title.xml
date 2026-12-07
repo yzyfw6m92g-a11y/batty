@@ -14,7 +14,7 @@
         android:layout_weight="1"
         android:fontFamily="sans-serif-medium"
         android:maxLines="1"
-        android:text="Batteries:"
+        android:text="Batron"
         android:textColor="#FFF4F4F0"
         android:textSize="13sp" />
     <ImageView
