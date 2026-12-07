@@ -55,6 +55,7 @@ func renderPreview(to path: String, live: Bool) async {
     } else {
         store = BatteryStore.sample(lowPower: CommandLine.arguments.contains("--lowpower"),
                                     heavy: !CommandLine.arguments.contains("--no-heavy"))
+        if CommandLine.arguments.contains("--awake") { store.awake.previewOn(.hour1) }
         if CommandLine.arguments.contains("--expand-apps") { UserDefaults.standard.set(false, forKey: "appsCollapsed") }
     }
     var png: Data?
@@ -90,7 +91,13 @@ func renderPreview(to path: String, live: Bool) async {
 /// `Batty --render-icon out.png`: the menu bar icon at several levels, on light and dark bars.
 @MainActor
 func renderIcons(to path: String) {
-    let states: [(Int, Bool, Bool, Bool)] = [(84, false, false, false), (62, true, false, false), (84, false, false, true), (15, false, false, true), (100, true, false, true), (30, true, false, true), (60, false, true, true), (60, true, true, true)]
+    // (percent, charging, low power, awake)
+    let states: [(Int, Bool, Bool, Bool)] = [(84, false, false, false), (62, true, false, false),
+        (100, false, false, true), (85, false, false, true), (70, false, false, true), (60, false, false, true),
+        (50, false, false, true), (40, false, false, true), (30, false, false, true), (20, false, false, true),
+        (10, false, false, true), (3, false, false, true),
+        (100, true, false, true), (80, true, false, true), (65, true, false, true), (50, true, false, true), (35, true, false, true), (15, true, false, true),
+        (60, false, true, true), (25, false, true, true), (60, true, true, true), (10, true, true, true)]
     let scale: CGFloat = 4, cellW: CGFloat = 40, rowH: CGFloat = 24
     let size = NSSize(width: cellW * CGFloat(states.count) * scale, height: rowH * 2 * scale)
     let canvas = NSImage(size: size)

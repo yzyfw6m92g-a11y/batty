@@ -7,7 +7,7 @@ import Foundation
 @MainActor
 final class AwakeController: ObservableObject {
     enum Mode: String, CaseIterable, Identifiable {
-        case minutes15, hour1, hours6, battery
+        case minutes15, hour1, hours4, battery
 
         var id: String { rawValue }
 
@@ -15,8 +15,18 @@ final class AwakeController: ObservableObject {
             switch self {
             case .minutes15: return "15m"
             case .hour1: return "1h"
-            case .hours6: return "6h"
-            case .battery: return "Battery"
+            case .hours4: return "4h"
+            case .battery: return "To 3%"
+            }
+        }
+
+        /// Said in full, for tooltips.
+        var spoken: String {
+            switch self {
+            case .minutes15: return "15 minutes"
+            case .hour1: return "1 hour"
+            case .hours4: return "4 hours"
+            case .battery: return "until the battery reaches 3%"
             }
         }
 
@@ -24,7 +34,7 @@ final class AwakeController: ObservableObject {
             switch self {
             case .minutes15: return 15 * 60
             case .hour1: return 60 * 60
-            case .hours6: return 6 * 60 * 60
+            case .hours4: return 4 * 60 * 60
             case .battery: return nil
             }
         }
@@ -36,6 +46,7 @@ final class AwakeController: ObservableObject {
     @Published private(set) var isBusy = false
     @Published private(set) var error: String?
 
+    private var previewing = false
     private var timer: Timer?
     /// Bumped whenever the state is changed here, so a slower read started earlier is ignored.
     private var generation = 0
@@ -61,7 +72,7 @@ final class AwakeController: ObservableObject {
     /// Reads the real system state (no admin needed). Runs `pmset` off the main thread, so
     /// the menu bar never stalls on it, and only publishes when something actually changed.
     func refreshState() {
-        guard !isBusy else { return }
+        guard !isBusy, !previewing else { return }
         let started = generation
         Task.detached(priority: .utility) {
             let on = Self.sleepDisabled()
@@ -96,6 +107,14 @@ final class AwakeController: ObservableObject {
             UserDefaults.standard.set(choice.rawValue, forKey: self.modeKey)
             UserDefaults.standard.set(self.endsAt?.timeIntervalSince1970 ?? 0, forKey: self.endKey)
         }
+    }
+
+    /// For rendered previews only: looks on, without touching the Mac.
+    func previewOn(_ choice: Mode) {
+        previewing = true
+        isOn = true
+        mode = choice
+        endsAt = choice.seconds.map { Date().addingTimeInterval(TimeInterval($0) - 125) }
     }
 
     func stop() {

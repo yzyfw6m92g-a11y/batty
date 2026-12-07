@@ -71,47 +71,69 @@ enum BatteryIcon {
 
             // Glyphs inside the body: bolt when on power, mug when Stay Awake is on, both side by side.
             let cx = body.midX, cy = body.midY
-            var glyphs: [NSBezierPath] = []
-            switch (charging, awake) {
-            case (true, true):
-                glyphs = [cup(at: NSPoint(x: cx - 3.4, y: cy)), bolt(at: NSPoint(x: cx + 4.4, y: cy), scale: 0.92)]
-            case (true, false):
-                glyphs = [bolt(at: NSPoint(x: cx, y: cy))]
-            case (false, true):
-                glyphs = [cup(at: NSPoint(x: cx + 0.4, y: cy))]
-            default:
-                break
-            }
-            if awake {
-                // Inverse glyphs: cut out of the fill, solid ink over the empty part. Crisp at
-                // any level, with or without the bolt.
-                let fillPath = NSBezierPath(roundedRect: fillRect, xRadius: 2, yRadius: 2)
+            let fillPath = NSBezierPath(roundedRect: fillRect, xRadius: 2, yRadius: 2)
+            let margin: CGFloat = 0.8
+            /// Cut out of the fill: for a glyph the fill covers completely.
+            func cutOut(_ glyph: NSBezierPath) {
                 NSGraphicsContext.saveGraphicsState()
                 fillPath.addClip()
                 NSGraphicsContext.current?.compositingOperation = .destinationOut
-                glyphs.forEach { $0.fill() }
+                glyph.fill()
                 NSGraphicsContext.restoreGraphicsState()
-
-                NSGraphicsContext.saveGraphicsState()
-                let outside = NSBezierPath(rect: NSRect(origin: .zero, size: size))
-                outside.append(fillPath)
-                outside.windingRule = .evenOdd
-                outside.addClip()
-                ink.setFill()
-                glyphs.forEach { $0.fill() }
-                NSGraphicsContext.restoreGraphicsState()
-            } else if !glyphs.isEmpty {
-                // Charging only: the system look, a thin gap cut around the bolt inside the body.
+            }
+            /// Solid, with a thin gap cut around it where it meets the fill (the system's bolt).
+            func solid(_ glyph: NSBezierPath) {
                 NSGraphicsContext.saveGraphicsState()
                 NSBezierPath(roundedRect: inner, xRadius: 2, yRadius: 2).addClip()
                 NSGraphicsContext.current?.compositingOperation = .destinationOut
-                for g in glyphs {
-                    g.lineWidth = 1.6
-                    g.stroke()
-                }
+                NSColor.black.setStroke()   // fully opaque, so the gap is cut clean through the fill
+                glyph.lineWidth = 1.6
+                glyph.stroke()
                 NSGraphicsContext.restoreGraphicsState()
                 ink.setFill()
-                glyphs.forEach { $0.fill() }
+                glyph.fill()
+            }
+            func covered(_ glyph: NSBezierPath) -> Bool { fillRect.maxX >= glyph.bounds.maxX + margin }
+
+            switch (charging, awake) {
+            case (false, true):
+                // The mug is never drawn across the fill's edge (half cut out, half solid, it read as
+                // a broken shape). In the middle when the fill covers it or leaves it clear; otherwise
+                // it moves just enough: inside the fill when that's the bigger half, cut out of it,
+                // and onto the empty part when the battery is under half, solid.
+                let centered = cup(at: NSPoint(x: cx + 0.4, y: cy))
+                let box = centered.bounds
+                let offset = box.midX - (cx + 0.4)   // the mug's drawn middle against its anchor
+                if covered(centered) {
+                    cutOut(centered)
+                } else if fillRect.maxX <= box.minX - margin {
+                    solid(centered)
+                } else if level >= 0.5 {
+                    let x = min(fillRect.midX, fillRect.maxX - margin - box.width / 2)
+                    cutOut(cup(at: NSPoint(x: x - offset, y: cy)))
+                } else {
+                    let x = max((fillRect.maxX + inner.maxX) / 2, fillRect.maxX + margin + box.width / 2)
+                    solid(cup(at: NSPoint(x: x - offset, y: cy)))
+                }
+            case (true, true):
+                // Side by side. With the fill past the mug: mug on the left, cut out; the bolt after it.
+                // Below that the two swap, so the mug sits whole on the empty part (moved right as far
+                // as the fill needs) and the bolt, which reads fine across an edge, takes the left.
+                let leftCup = cup(at: NSPoint(x: cx - 3.4, y: cy))
+                if covered(leftCup) {
+                    cutOut(leftCup)
+                    let rightBolt = bolt(at: NSPoint(x: cx + 4.4, y: cy), scale: 0.92)
+                    covered(rightBolt) ? cutOut(rightBolt) : solid(rightBolt)
+                } else {
+                    solid(bolt(at: NSPoint(x: cx - 4.6, y: cy), scale: 0.92))
+                    let home = cup(at: NSPoint(x: cx + 4.0, y: cy))
+                    let slide = max(0, fillRect.maxX + margin - home.bounds.minX)
+                    solid(cup(at: NSPoint(x: cx + 4.0 + slide, y: cy)))
+                }
+            case (true, false):
+                solid(bolt(at: NSPoint(x: cx, y: cy)))
+            default:
+                break
             }
             return true
         }

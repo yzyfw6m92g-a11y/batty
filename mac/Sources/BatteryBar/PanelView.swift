@@ -118,6 +118,7 @@ struct BatteryPanelView: View {
                     if let mac = store.mac {
                         MacHeroCard(
                             device: mac,
+                            awake: store.awake,
                             lowPowerMode: store.lowPowerMode,
                             error: store.lowPowerError,
                             editing: custom.editing,
@@ -131,7 +132,6 @@ struct BatteryPanelView: View {
                     }
 
                     if !custom.editing {
-                        AwakeCard(awake: store.awake)
                         PowerByAppSection(power: store.appPower.snapshot, collapsed: $appsCollapsed)
                     }
 
@@ -299,6 +299,7 @@ struct BatteryPanelView: View {
 
 struct MacHeroCard: View {
     let device: DeviceBattery
+    @ObservedObject var awake: AwakeController
     let lowPowerMode: Bool
     var error: String? = nil
     /// Edit mode: the name is renamable and a click no longer toggles Low Power.
@@ -306,19 +307,18 @@ struct MacHeroCard: View {
     let onToggleLowPower: () -> Void
     @ObservedObject private var custom = Customization.shared
     @State private var hovering = false
+    /// The Stay Awake options under the name, opened with the coffee button.
+    @State private var awakeOptions = CommandLine.arguments.contains("--awake-options")   // the flag is for previews
 
     /// Editing or typing a new name: the card is not a button (a click must not toggle Low Power).
     private var inert: Bool { editing || custom.renaming == Customization.key(device.name) }
 
     var body: some View {
-        Group {
-            if inert {
-                content
-            } else {
-                Button(action: onToggleLowPower) { content }
-                    .buttonStyle(.plain)
-            }
-        }
+        // A tap anywhere toggles Low Power, except on the coffee button and its options (real
+        // buttons inside the card, which take their own clicks).
+        content
+            .onTapGesture { if !inert { onToggleLowPower() } }
+            .accessibilityAddTraits(inert ? [] : .isButton)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(hovering && !inert ? Theme.cardHover : Theme.card)
@@ -353,7 +353,16 @@ struct MacHeroCard: View {
                         }
                     }
                     Spacer()
+                    if !editing {
+                        AwakeButton(awake: awake, open: awakeOptions) {
+                            withAnimation(.easeOut(duration: 0.15)) { awakeOptions.toggle() }
+                        }
+                    }
                     LowPowerPill(on: lowPowerMode)
+                }
+
+                if awakeOptions && !editing {
+                    AwakeOptions(awake: awake)
                 }
 
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
@@ -392,7 +401,7 @@ struct MacHeroCard: View {
 
                 LevelBar(percent: percent, color: barColor, height: 5)
 
-                if let error {
+                if let error = error ?? awake.error {
                     Text(error)
                         .font(.system(size: 11))
                         .foregroundColor(Theme.low)
@@ -403,96 +412,85 @@ struct MacHeroCard: View {
     }
 }
 
-struct AwakeCard: View {
+/// The small coffee button left of the Low Power pill. Off: just the cup. On: filled, with the
+/// time left. A click shows or hides the choices of how long to stay awake.
+struct AwakeButton: View {
     @ObservedObject var awake: AwakeController
+    let open: Bool
+    let action: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle().fill(awake.isOn ? Theme.textPrimary : Theme.glyphBackground)
-                    Image(systemName: awake.isOn ? "cup.and.saucer.fill" : "cup.and.saucer")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(awake.isOn ? Theme.background : Theme.textPrimary)
-                }
-                .frame(width: 34, height: 34)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Stay Awake")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(Theme.textPrimary)
-                    Text(awake.isOn ? "On · runs with the lid closed" : "Keeps running with the lid closed")
-                        .font(.system(size: 11))
-                        .foregroundColor(Theme.textSecondary)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 8)
-
+        Button(action: action) {
+            HStack(spacing: 4) {
                 if awake.isBusy {
-                    ProgressView().controlSize(.small)
-                } else if awake.isOn {
+                    ProgressView().controlSize(.mini).scaleEffect(0.7).frame(width: 12, height: 12)
+                } else {
+                    Image(systemName: awake.isOn ? "cup.and.saucer.fill" : "cup.and.saucer")
+                }
+                if awake.isOn && !awake.isBusy {
                     AwakeCountdown(endsAt: awake.endsAt)
                 }
             }
-
-            HStack(spacing: 6) {
-                ForEach(AwakeController.Mode.allCases) { mode in
-                    let selected = awake.isOn && awake.mode == mode
-                    Button { awake.select(mode) } label: {
-                        Text(mode.title)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(selected ? Theme.background : Theme.textPrimary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(selected ? Theme.textPrimary : Theme.glyphBackground)
-                            )
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(awake.isBusy)
-                    .help(selected ? "Turn Stay Awake off" : "Stay awake for \(mode.title == "Battery" ? "as long as the battery lasts" : mode.title)")
-                }
-            }
-
-            if let error = awake.error {
-                Text(error)
-                    .font(.system(size: 11))
-                    .foregroundColor(Theme.low)
-            }
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundColor(awake.isOn ? Theme.background : Theme.textSecondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(awake.isOn ? Theme.textPrimary : Theme.glyphBackground))
+            .overlay(Capsule().strokeBorder(open && !awake.isOn ? Theme.textSecondary.opacity(0.5) : .clear, lineWidth: 1))
+            .contentShape(Capsule())
         }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Theme.card)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(awake.isOn ? Theme.textPrimary.opacity(0.25) : Theme.cardBorder, lineWidth: 1)
-        )
+        .buttonStyle(.plain)
+        .help(awake.isOn ? "Stay Awake is on: the Mac keeps running with the lid closed. Click to change or turn off"
+                         : "Stay Awake: keep the Mac running, also with the lid closed")
     }
 }
 
-/// Live "12:41 left" (or "until 3%" in Battery mode).
+/// How long to stay awake: one chip per choice. The lit one is running; clicking it turns it off.
+struct AwakeOptions: View {
+    @ObservedObject var awake: AwakeController
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(AwakeController.Mode.allCases) { mode in
+                let selected = awake.isOn && awake.mode == mode
+                Button { awake.select(mode) } label: {
+                    Text(mode.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(selected ? Theme.background : Theme.textPrimary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(selected ? Theme.textPrimary : Theme.glyphBackground)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(awake.isBusy)
+                .help(selected ? "Turn Stay Awake off" : "Stay awake \(mode == .battery ? "" : "for ")\(mode.spoken)")
+            }
+        }
+    }
+}
+
+/// Live time left ("57m"), or "to 3%" in battery mode.
 struct AwakeCountdown: View {
     let endsAt: Date?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             Text(label(now: context.date))
-                .font(.system(size: 15, weight: .semibold, design: .rounded))
                 .monospacedDigit()
-                .foregroundColor(Theme.textPrimary)
         }
     }
 
+    /// Short, to leave the Mac's name its room: "3h 12m", "57m", "45s".
     private func label(now: Date) -> String {
-        guard let endsAt else { return "until 3%" }
+        guard let endsAt else { return "to 3%" }
         let left = max(0, Int(endsAt.timeIntervalSince(now)))
-        let h = left / 3600, m = (left % 3600) / 60, s = left % 60
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+        let h = left / 3600, m = (left % 3600) / 60
+        if h > 0 { return m > 0 ? "\(h)h \(m)m" : "\(h)h" }
+        return m > 0 ? "\(m)m" : "\(left)s"
     }
 }
 
