@@ -62,12 +62,13 @@ final class FanController: ObservableObject {
         hardware?.sensorCache = "/var/run/batron-fan.sensors"   // the helper's list, when it has made one
         available = hardware != nil
         rpm = defaults.object(forKey: "fan.rpm") as? Double ?? 3000
-        sensor = (defaults.string(forKey: "fan.sensor")).flatMap(FanSensor.init(rawValue:)) ?? .processor
-        let start = defaults.object(forKey: "fan.start") as? Double ?? 50
-        let full = defaults.object(forKey: "fan.full") as? Double ?? 85
+        let saved = (defaults.string(forKey: "fan.sensor")).flatMap(FanSensor.init(rawValue:)) ?? .enclosure
+        sensor = saved
+        let start = defaults.object(forKey: "fan.start") as? Double ?? saved.suggested.start
+        let full = defaults.object(forKey: "fan.full") as? Double ?? saved.suggested.full
         let valid = FanRules.validCurve(start: start, full: full)
-        startDegrees = valid ? start : 50
-        fullDegrees = valid ? full : 85
+        startDegrees = valid ? start : saved.suggested.start
+        fullDegrees = valid ? full : saved.suggested.full
     }
 
     /// The slowest and fastest any fan can go: the range of the constant-speed slider.
@@ -184,6 +185,21 @@ final class FanController: ObservableObject {
         guard new != previous || (new == .auto && fans.contains(where: \.forced)) else { return }
         setChoice(new)
         apply(allowPrompt: true)
+    }
+
+    /// Sensors this Mac really has (before the first reading: all of them).
+    var sensors: [FanSensor] {
+        temperatures.isEmpty ? FanSensor.allCases : FanSensor.allCases.filter { temperatures[$0] != nil }
+    }
+
+    /// Another sensor to follow: its temperatures are a different world (a case at 40° is warm, a
+    /// processor at 40° is idle), so the range starts over at that sensor's own.
+    func follow(_ new: FanSensor) {
+        guard new != sensor else { return }
+        sensor = new
+        startDegrees = new.suggested.start
+        fullDegrees = new.suggested.full
+        settingsChanged()
     }
 
     /// The speed or the sensor settings changed: save them, and send them if that mode is on.

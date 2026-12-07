@@ -43,13 +43,14 @@ func stopKeeper(release: Bool) {
     if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
 }
 
-func apply(_ mode: FanMode, hardware: FanHardware, last: inout [Int: Double], smoothed: inout Double?) -> Bool {
+func apply(_ mode: FanMode, hardware: FanHardware, last: inout [Int: Double], curve: inout SteadyCurve?) -> Bool {
     var temperature: Double?
-    if case .sensor(let sensor, _, _) = mode {
-        guard let now = hardware.temperature(sensor) else { return false }
-        // Smoothed, so one hot spike doesn't send the fans up and straight back down.
-        smoothed = smoothed.map { $0 * 0.6 + now * 0.4 } ?? now
-        temperature = smoothed
+    if case .sensor(let sensor, let start, let full) = mode {
+        guard let reading = hardware.temperature(sensor) else { return false }
+        // Not the reading itself: a few fixed speeds, changed rarely (see SteadyCurve).
+        if curve == nil { curve = SteadyCurve(start: start, full: full) }
+        let step = curve!.step(temperature: reading, now: ProcessInfo.processInfo.systemUptime)
+        temperature = curve!.temperature(forStep: step)
     }
     for fan in hardware.fans() {
         guard let wanted = FanRules.target(for: mode, fan: fan, temperature: temperature) else { return false }
@@ -66,7 +67,7 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 guard let command = arguments.first else { fail("usage: batron-fan auto | hold <pid> <mode…> | status") }
 
 if command == "version" {
-    print("2")   // PrivilegedHelper.fanHelperVersion: raise both when the commands change
+    print("3")   // PrivilegedHelper.fanHelperVersion: raise both when the commands change
     exit(0)
 }
 
@@ -97,8 +98,8 @@ case "hold":
           let mode = FanMode(arguments: Array(arguments.dropFirst(2))), mode != .auto else { fail("bad arguments") }
     stopKeeper(release: false)
     // Try it once here, so a refusal is reported to the app instead of lost in the background.
-    var last: [Int: Double] = [:], smoothed: Double?
-    guard apply(mode, hardware: hardware, last: &last, smoothed: &smoothed) else {
+    var last: [Int: Double] = [:], curve: SteadyCurve?
+    guard apply(mode, hardware: hardware, last: &last, curve: &curve) else {
         hardware.releaseAll()
         fail("the fans didn't accept the speed")
     }
@@ -130,7 +131,7 @@ case "keep":
         if keeperPid() == getpid() { unlink(pidFile) }
         exit(0)
     }
-    var last: [Int: Double] = [:], smoothed: Double?
+    var last: [Int: Double] = [:], curve: SteadyCurve?
     var failures = 0
     while true {
         if stopRequested == 2 { exit(0) }
@@ -141,7 +142,7 @@ case "keep":
         if let current = keeperPid(), current != getpid() { exit(0) }
         // Too hot: macOS takes it from here.
         if let hottest = hardware.temperature(.processor), hottest >= FanRules.failsafeDegrees, mode != .fullBlast { finish() }
-        if apply(mode, hardware: hardware, last: &last, smoothed: &smoothed) {
+        if apply(mode, hardware: hardware, last: &last, curve: &curve) {
             failures = 0
         } else {
             failures += 1

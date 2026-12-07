@@ -245,7 +245,7 @@ struct PowerByAppSection: View {
 
     private var footnote: String {
         let covered = Int(power.coveredSeconds.rounded())
-        let stretch = covered < 50 ? "\(max(1, covered)) seconds" : covered < 90 ? "minute" : "\(Int((power.coveredSeconds / 60).rounded())) minutes"
+        let stretch = covered < 2 ? "second" : covered < 50 ? "\(covered) seconds" : covered < 90 ? "minute" : "\(Int((power.coveredSeconds / 60).rounded())) minutes"
         var text = "Each app's average over the last \(stretch): macOS's estimate of its processor energy"
         if power.appScale > 1.01 { text += ", scaled up toward the chip's own total" }
         text += power.chip != nil ? ", plus its share of the graphics chip's. The screen belongs to no app." : ", without graphics or the screen."

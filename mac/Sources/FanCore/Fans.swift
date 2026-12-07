@@ -18,11 +18,15 @@ public struct FanInfo: Equatable {
 
 /// What a sensor-based fan speed follows: the hottest sensor of one kind.
 public enum FanSensor: String, CaseIterable, Identifiable {
+    /// The Mac's own surface sensors: what a lap or a palm feels. They move slowly (well under a
+    /// degree a second), where the hottest processor core swings 5 or 6 degrees a second at idle.
+    case enclosure = "case"
     case processor, graphics, battery
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
+        case .enclosure: return "Case"
         case .processor: return "Processor"
         case .graphics: return "Graphics"
         case .battery: return "Battery"
@@ -33,10 +37,80 @@ public enum FanSensor: String, CaseIterable, Identifiable {
     /// the Mac has Apple silicon's per-core keys (then Intel's names mean other things).
     func matches(_ key: String, siliconKeys: Bool) -> Bool {
         switch self {
+        case .enclosure: return key.hasPrefix("Ts")
         case .processor: return siliconKeys ? key.hasPrefix("Tp") || key.hasPrefix("Te") : key.hasPrefix("TC")
         case .graphics: return siliconKeys ? key.hasPrefix("Tg") : key.hasPrefix("TG")
         case .battery: return key.hasPrefix("TB") && key.hasSuffix("T")
         }
+    }
+}
+
+public extension FanSensor {
+    /// A sensible range to start from: the fans at their slowest below the first, flat out at the second.
+    var suggested: (start: Double, full: Double) {
+        switch self {
+        case .enclosure: return (40, 50)
+        case .processor: return (55, 90)
+        case .graphics: return (50, 85)
+        case .battery: return (34, 45)
+        }
+    }
+}
+
+/// Sensor mode without the noise. A fan that follows a temperature directly changes pitch all the
+/// time, which is harder on the ear than any one speed. So the temperature is averaged over a
+/// quarter of a minute, the speed moves in a few fixed steps, a step up needs the average to be
+/// clearly past it, and a step down also needs the fans to have held their speed for a while.
+public struct SteadyCurve {
+    /// The fans' speeds: step 0 is the slowest, `steps` the fastest.
+    public static let steps = 5
+    static let averagingSeconds = 15.0
+    static let upMargin = 0.6, downMargin = 0.75      // in steps, from the current one
+    static let upDwell = 8.0, downDwell = 45.0        // seconds at a speed before leaving it
+    static let settling = 12.0                        // at the start it may still find its place
+
+    public let start: Double, full: Double
+    public private(set) var level: Int?
+    public private(set) var average: Double?
+    private var began: Double?, lastReading: Double?, lastChange: Double?
+
+    public init(start: Double, full: Double) { self.start = start; self.full = full }
+
+    /// Takes a reading (`now` in seconds, any clock that only goes forward) and returns the step to run at.
+    public mutating func step(temperature: Double, now: Double) -> Int {
+        let elapsed = lastReading.map { max(0, now - $0) } ?? 0
+        lastReading = now
+        if let average {
+            let weight = 1 - exp(-elapsed / Self.averagingSeconds)
+            self.average = average + (temperature - average) * weight
+        } else {
+            average = temperature
+            began = now
+        }
+        let position = FanRules.fraction(temperature: average ?? temperature, start: start, full: full) * Double(Self.steps)
+        guard let current = level, let lastChange, let began else {
+            // The first reading may be a spike: the settling time below lets it correct itself.
+            level = Int(position.rounded())
+            lastChange = now
+            return level!
+        }
+        let held = now - lastChange, early = now - began < Self.settling
+        var next = current
+        if position >= Double(current) + Self.upMargin, held >= Self.upDwell || early || position >= Double(current) + 1.5 {
+            next = min(Self.steps, Int(position.rounded()))
+        } else if position <= Double(current) - Self.downMargin, held >= Self.downDwell || early {
+            next = max(0, Int(position.rounded()))
+        }
+        if next != current {
+            level = next
+            self.lastChange = now
+        }
+        return next
+    }
+
+    /// The temperature on the curve that gives a step's speed.
+    public func temperature(forStep step: Int) -> Double {
+        start + (full - start) * Double(step) / Double(Self.steps)
     }
 }
 

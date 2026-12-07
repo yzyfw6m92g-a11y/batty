@@ -432,6 +432,42 @@ enum PowerSelfTest {
             check(FanMode(arguments: mode.arguments) == mode, "fans: \(mode.arguments.joined(separator: " ")) survives the trip to the helper")
         }
 
+        // 18. Sensor mode holds a few fixed speeds instead of following every flicker.
+        check(FanMode(arguments: ["sensor", "case", "38", "48"]) == .sensor(.enclosure, start: 38, full: 48), "steady: the case sensor is a choice")
+        // A processor that swings 43-61° every second (measured at idle) on a 40-70° range.
+        var steady = SteadyCurve(start: 40, full: 70)
+        var seen: [Int] = []
+        for second in 0..<300 {
+            let level = steady.step(temperature: second % 2 == 0 ? 43 : 61, now: Double(second))
+            if second >= 40, seen.last != level { seen.append(level) }
+        }
+        check(seen.count == 1, "steady: a temperature bouncing 18° every second leaves the fans at one speed (\(seen))")
+        check(abs((steady.average ?? 0) - 52) < 1.5, "steady: because it goes by the average (52°)")
+        // Getting hot: a case warming from 38° to 48° over five minutes.
+        steady = SteadyCurve(start: 38, full: 48)
+        var levels: [Int] = [], times: [Double] = []
+        for second in 0..<400 {
+            let level = steady.step(temperature: min(48, 38 + Double(second) / 30), now: Double(second))
+            if levels.last != level { levels.append(level); times.append(Double(second)) }
+        }
+        check(levels == [0, 1, 2, 3, 4, 5], "steady: warming up goes through the steps one at a time, up to full speed (\(levels))")
+        // A sudden jump (a build starts) isn't made to wait.
+        steady = SteadyCurve(start: 38, full: 48)
+        _ = steady.step(temperature: 38, now: 0)
+        var reached = 0.0
+        for second in 1..<100 { _ = steady.step(temperature: 38, now: Double(second)) }
+        for second in 1..<120 where steady.step(temperature: 48, now: 99 + Double(second)) >= 4 && reached == 0 { reached = Double(second) }
+        check(reached >= 5 && reached <= 30, "steady: a real jump in heat gets to the upper speeds within half a minute (\(reached) s)")
+        // Cooling: down again, but never two changes less than 45 s apart.
+        levels = []; times = []
+        for second in 0..<600 {
+            let level = steady.step(temperature: 38, now: 219 + Double(second))
+            if levels.last != level { levels.append(level); times.append(Double(second)) }
+        }
+        let gaps = zip(times.dropFirst(), times.dropFirst(2)).map { $1 - $0 }
+        check(levels.first == 5 && levels.last == 0 && gaps.allSatisfy { $0 >= 45 }, "steady: cooling down steps back to the slowest, at least 45 s between changes (\(levels), \(gaps))")
+        check(steady.temperature(forStep: 0) == 38 && steady.temperature(forStep: 5) == 48, "steady: the steps span the whole range")
+
         if live { runLive() }
         print(failures == 0 ? "\nall passed" : "\n\(failures) FAILED")
         return failures == 0 ? 0 : 1

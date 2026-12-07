@@ -52,13 +52,14 @@ struct FanCard: View {
     }
 
     private var temperatures: String {
-        [FanSensor.processor, .graphics].compactMap { sensor in
+        [FanSensor.enclosure, .processor].compactMap { sensor in
             fans.temperatures[sensor].map { "\(Self.short(sensor)) \(Int($0.rounded()))°" }
         }.joined(separator: " · ")
     }
 
     private static func short(_ sensor: FanSensor) -> String {
         switch sensor {
+        case .enclosure: return "Case"
         case .processor: return "CPU"
         case .graphics: return "GPU"
         case .battery: return "Battery"
@@ -162,10 +163,7 @@ struct FanCard: View {
     /// Which sensor to follow, where the fans start speeding up, and where they reach full speed.
     private var sensorControls: some View {
         VStack(alignment: .leading, spacing: 8) {
-            chips(FanSensor.allCases, title: \.title, selected: { fans.sensor == $0 }) {
-                fans.sensor = $0
-                fans.settingsChanged()
-            }
+            chips(fans.sensors, title: \.title, selected: { fans.sensor == $0 }) { fans.follow($0) }
             degreeRow("Speeds up from", value: $fans.startDegrees, range: FanRules.startRange)
             degreeRow("Full speed at", value: $fans.fullDegrees, range: FanRules.fullRange)
         }
