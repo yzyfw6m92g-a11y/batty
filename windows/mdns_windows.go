@@ -49,7 +49,7 @@ func advertiseNative(name string, port int) (func(), error) {
 	}
 	host, err := windows.ComputerName()
 	if err != nil || host == "" {
-		host = "batty-pc"
+		host = "batron-pc"
 	}
 	service, _ := windows.UTF16PtrFromString(instanceName(name) + "." + serviceType + ".local")
 	hostName, _ := windows.UTF16PtrFromString(host + ".local")

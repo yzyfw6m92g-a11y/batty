@@ -52,7 +52,7 @@ final class MoreMenu: NSObject {
         }
 
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: "Quit Batty", action: #selector(quit), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "Quit Batron", action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
 
@@ -697,7 +697,7 @@ struct PhoneHint: View {
                 Text("Add your phone")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(Theme.textSecondary)
-                Text("Open Batty on Android · Wi‑Fi or Tailscale")
+                Text("Open Batron on Android · Wi‑Fi or Tailscale")
                     .font(.system(size: 11))
                     .foregroundColor(Theme.textTertiary)
             }

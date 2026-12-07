@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Batty</title>
+<title>Batron</title>
 <style>
   :root {
     --bg: #0A0A0B; --card: #151516; --card-hover: #1B1B1D; --border: rgba(255,255,255,.06);
@@ -116,9 +116,9 @@
 <div id="panel"></div>
 <script>
 "use strict";
-// ---- Bridge to the app: a WebView2 binding in Batty.exe, plain HTTP in the preview.
-const call = (action, payload = {}) => (window.battyCall
-  ? window.battyCall(action, JSON.stringify(payload))
+// ---- Bridge to the app: a WebView2 binding in Batron.exe, plain HTTP in the preview.
+const call = (action, payload = {}) => (window.batronCall
+  ? window.batronCall(action, JSON.stringify(payload))
   : fetch("/api", { method: "POST", body: JSON.stringify({ action, payload }) }).then(r => r.text())
 ).then(t => { try { return JSON.parse(t); } catch { return t; } });
 
@@ -261,7 +261,7 @@ function draw() {
 
   if (!S.sections.length && !editing) {
     h += `<div class="hintcard"><div class="glyph">${svg("phone")}</div><div><div class="t">Add your phone</div>
-          <div class="s">Open Batty on Android · same Wi‑Fi or Tailscale</div></div></div>`;
+          <div class="s">Open Batron on Android · same Wi‑Fi or Tailscale</div></div></div>`;
   }
   if (!editing && hiddenCount) h += `<button class="more" id="showHidden">${hiddenCount} hidden &nbsp;·&nbsp; Show</button>`;
   h += `</div><footer><span>${S.refreshing || !S.lastRefresh ? "Checking…" : "Updated " + clock(S.lastRefresh)}</span><span>Auto every 15 min</span></footer>`;
@@ -281,8 +281,8 @@ function menuHTML() {
          : `<div class="item muted"><span class="check"></span>Tailscale is off · phones sync on the same Wi‑Fi</div>`}
     ${S.sections.length ? `<button data-menu="forget"><span class="check"></span>Forget phones</button>` : ""}
     <hr>
-    <div class="item muted"><span class="check"></span>Batty ${esc(S.version)}</div>
-    <button data-menu="quit"><span class="check"></span>Quit Batty</button>
+    <div class="item muted"><span class="check"></span>Batron ${esc(S.version)}</div>
+    <button data-menu="quit"><span class="check"></span>Quit Batron</button>
   </div>`;
 }
 
@@ -383,7 +383,7 @@ setInterval(() => { const el = document.getElementById("left"); if (el && S) el.
 setInterval(() => { if (!renaming && !dragging) draw(); }, 30000);
 
 // Preview in a browser: no binding, so ask for the state over HTTP.
-if (!window.battyCall) { const poll = () => call("state").then(window.render); poll(); setInterval(poll, 2000); }
+if (!window.batronCall) { const poll = () => call("state").then(window.render); poll(); setInterval(poll, 2000); }
 else call("state").then(window.render);
 </script>
 </body>

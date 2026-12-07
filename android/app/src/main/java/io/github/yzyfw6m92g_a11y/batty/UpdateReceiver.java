@@ -8,7 +8,7 @@ import android.content.pm.PackageInstaller;
 /**
  * The outcome of an {@link Updater} install. Success needs nothing here: Android replaces the
  * app and BootReceiver (MY_PACKAGE_REPLACED) starts syncing again. When Android wants the user's
- * OK first, its question is put up straight away if Batty is on screen, otherwise the app shows
+ * OK first, its question is put up straight away if Batron is on screen, otherwise the app shows
  * an "Install" line the next time it's opened.
  */
 public class UpdateReceiver extends BroadcastReceiver {

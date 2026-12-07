@@ -19,7 +19,7 @@ type Server struct {
 	store *Store
 	port  int
 
-	// Loopback only: a second copy of Batty asks the running one to show its panel, or to quit
+	// Loopback only: a second copy of Batron asks the running one to show its panel, or to quit
 	// so a newer version can replace it.
 	onShow func()
 	onQuit func()

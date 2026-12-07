@@ -17,18 +17,18 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-// Batty ships as one .exe. Run from anywhere (Downloads), it installs itself for this user —
-// no admin rights — into %LOCALAPPDATA%\Programs\Batty, with a Start menu shortcut, an entry
+// Batron ships as one .exe. Run from anywhere (Downloads), it installs itself for this user —
+// no admin rights — into %LOCALAPPDATA%\Programs\Batron, with a Start menu shortcut, an entry
 // in Settings → Apps (to uninstall), and Start with Windows; then it starts from there. Run a
 // newer .exe the same way and it replaces the old one.
 
-const uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\Batty`
+const uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\Batron`
 
-func installDir() string   { return filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Batty") }
-func installedExe() string { return filepath.Join(installDir(), "Batty.exe") }
-func dataDir() string      { return filepath.Join(os.Getenv("APPDATA"), "Batty") }
+func installDir() string   { return filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Batron") }
+func installedExe() string { return filepath.Join(installDir(), "Batron.exe") }
+func dataDir() string      { return filepath.Join(os.Getenv("APPDATA"), "Batron") }
 func shortcutPath() string {
-	return filepath.Join(os.Getenv("APPDATA"), `Microsoft\Windows\Start Menu\Programs\Batty.lnk`)
+	return filepath.Join(os.Getenv("APPDATA"), `Microsoft\Windows\Start Menu\Programs\Batron.lnk`)
 }
 
 func runningFromInstall() bool {
@@ -49,6 +49,7 @@ func install() error {
 	firstInstall := os.IsNotExist(statErr)
 
 	askRunningToQuit()
+	hadFormer := carryOverFormerName()
 	if err := os.MkdirAll(installDir(), 0o755); err != nil {
 		return err
 	}
@@ -60,15 +61,47 @@ func install() error {
 		time.Sleep(250 * time.Millisecond)
 	}
 	if copyErr != nil {
-		return fmt.Errorf("couldn't copy Batty into %s: %w", installDir(), copyErr)
+		return fmt.Errorf("couldn't copy Batron into %s: %w", installDir(), copyErr)
 	}
 	registerInstall()
-	if firstInstall {
+	if firstInstall && hadFormer {
+		// Coming from the old name: carryOverFormerName already kept the choice.
+	} else if firstInstall {
 		_ = setAutostartPath(true, installedExe())
 	} else if autostartEnabled() {
 		_ = setAutostartPath(true, installedExe()) // keep the entry pointing at the new copy
 	}
 	return exec.Command(installedExe(), "--opened").Start()
+}
+
+// carryOverFormerName moves an install from before 1.6, when the app was called Batty, to the
+// new name: its settings folder is kept, its program folder, shortcut and registry entries go
+// (the caller has already asked the running copy to quit). Reports whether there was one.
+func carryOverFormerName() bool {
+	oldDir := filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Batty")
+	if _, err := os.Stat(oldDir); err != nil {
+		return false
+	}
+	oldData := filepath.Join(os.Getenv("APPDATA"), "Batty")
+	if _, err := os.Stat(dataDir()); os.IsNotExist(err) {
+		_ = os.Rename(oldData, dataDir())
+	}
+	if k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.QUERY_VALUE|registry.SET_VALUE); err == nil {
+		if _, _, err := k.GetStringValue("Batty"); err == nil {
+			_ = k.DeleteValue("Batty")
+			_ = k.SetStringValue("Batron", `"`+installedExe()+`" --background`)
+		}
+		k.Close()
+	}
+	_ = registry.DeleteKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Uninstall\Batty`)
+	_ = os.Remove(filepath.Join(os.Getenv("APPDATA"), `Microsoft\Windows\Start Menu\Programs\Batty.lnk`))
+	for i := 0; i < 20; i++ { // the old copy may take a moment to let go of its file
+		if err := os.RemoveAll(oldDir); err == nil {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return true
 }
 
 func copyFile(from, to string) error {
@@ -92,7 +125,7 @@ func copyFile(from, to string) error {
 	return os.Rename(tmp, to)
 }
 
-// askRunningToQuit stops a running Batty (an older version) so its file can be replaced.
+// askRunningToQuit stops a running Batron (an older version) so its file can be replaced.
 func askRunningToQuit() {
 	client := http.Client{Timeout: 2 * time.Second}
 	resp, err := client.Post(fmt.Sprintf("http://127.0.0.1:%d/quit", defaultPort), "application/json", nil)
@@ -112,9 +145,9 @@ func registerInstall() {
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, uninstallKey, registry.SET_VALUE)
 	if err == nil {
 		exe := installedExe()
-		_ = k.SetStringValue("DisplayName", "Batty")
+		_ = k.SetStringValue("DisplayName", "Batron")
 		_ = k.SetStringValue("DisplayVersion", version)
-		_ = k.SetStringValue("Publisher", "Batty")
+		_ = k.SetStringValue("Publisher", "Batron")
 		_ = k.SetStringValue("DisplayIcon", exe)
 		_ = k.SetStringValue("InstallLocation", installDir())
 		_ = k.SetStringValue("UninstallString", `"`+exe+`" --uninstall`)
@@ -145,18 +178,18 @@ func setAutostartPath(on bool, exe string) error {
 	}
 	defer k.Close()
 	if !on {
-		if err := k.DeleteValue("Batty"); err != nil && err != registry.ErrNotExist {
+		if err := k.DeleteValue("Batron"); err != nil && err != registry.ErrNotExist {
 			return err
 		}
 		return nil
 	}
-	return k.SetStringValue("Batty", `"`+exe+`" --background`)
+	return k.SetStringValue("Batron", `"`+exe+`" --background`)
 }
 
 // uninstall removes everything install added, then the files themselves once this process
 // has exited (a running .exe can't delete itself).
 func uninstall() {
-	if messageBox("Remove Batty and its settings from this PC?", "Uninstall Batty", 0x24 /* MB_YESNO|MB_ICONQUESTION */) != 6 {
+	if messageBox("Remove Batron and its settings from this PC?", "Uninstall Batron", 0x24 /* MB_YESNO|MB_ICONQUESTION */) != 6 {
 		return
 	}
 	askRunningToQuit()
@@ -167,16 +200,16 @@ func uninstall() {
 	cmd := exec.Command("cmd.exe", "/c", "ping -n 3 127.0.0.1 >nul & rmdir /s /q \""+installDir()+"\"")
 	cmd.SysProcAttr = hiddenAttr()
 	_ = cmd.Start()
-	messageBox("Batty has been removed.", "Uninstall Batty", 0x40 /* MB_ICONINFORMATION */)
+	messageBox("Batron has been removed.", "Uninstall Batron", 0x40 /* MB_ICONINFORMATION */)
 }
 
 // MARK: - One copy at a time
 
 var instanceMutex windows.Handle
 
-// claimSingleInstance returns false when another Batty is already running in this session.
+// claimSingleInstance returns false when another Batron is already running in this session.
 func claimSingleInstance() bool {
-	name, _ := windows.UTF16PtrFromString(`Local\BattyTrayApp`)
+	name, _ := windows.UTF16PtrFromString(`Local\BatronTrayApp`)
 	h, err := windows.CreateMutex(nil, false, name)
 	if err == windows.ERROR_ALREADY_EXISTS {
 		if h != 0 {
@@ -189,7 +222,7 @@ func claimSingleInstance() bool {
 }
 
 func otherInstanceRunning() bool {
-	name, _ := windows.UTF16PtrFromString(`Local\BattyTrayApp`)
+	name, _ := windows.UTF16PtrFromString(`Local\BatronTrayApp`)
 	h, err := windows.OpenMutex(windows.SYNCHRONIZE, false, name)
 	if err != nil {
 		return false
@@ -198,7 +231,7 @@ func otherInstanceRunning() bool {
 	return true
 }
 
-// showRunning asks the Batty that's already running to open its panel.
+// showRunning asks the Batron that's already running to open its panel.
 func showRunning() {
 	procAllowSetForegroundWindow.Call(^uintptr(0)) // ASFW_ANY: it may take focus
 	client := http.Client{Timeout: 2 * time.Second}

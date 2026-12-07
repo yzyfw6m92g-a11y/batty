@@ -118,10 +118,10 @@ struct PhoneReport: Codable {
     let kind: String?
     let battery: Int
     let charging: Bool
-    /// Power going into its battery while charging (Batty 1.3.2 and later).
+    /// Power going into its battery while charging (Batron 1.3.2 and later).
     let watts: Double?
     let accessories: [Accessory]?
-    /// The apps using its battery, biggest first (Batty for Android 1.5 and later; absent when
+    /// The apps using its battery, biggest first (Batron for Android 1.5 and later; absent when
     /// Android hasn't been told to share it).
     let apps: [PhoneApp]?
     /// The one app using a lot right now, if any.

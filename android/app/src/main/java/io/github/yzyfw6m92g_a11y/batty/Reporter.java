@@ -85,7 +85,7 @@ final class Reporter {
                 try {
                     BatteryWidget.updateAll(context);
                 } catch (RuntimeException e) {
-                    android.util.Log.w("BattyWidget", "couldn't redraw after a failed report", e);
+                    android.util.Log.w("BatronWidget", "couldn't redraw after a failed report", e);
                 }
             }
         }
@@ -104,7 +104,7 @@ final class Reporter {
         try {
             report = buildReport(context).toString();
         } catch (Exception e) {
-            android.util.Log.w("BattyUsage", "couldn't build the report", e);
+            android.util.Log.w("BatronUsage", "couldn't build the report", e);
             prefs.edit().putString(KEY_LAST_ERROR, "Couldn't read batteries").apply();
             return false;
         }
@@ -263,7 +263,7 @@ final class Reporter {
                 if (usage.heavy != null) report.put("heavy", usageJson(usage.heavy));
             }
         } catch (Exception | LinkageError e) {
-            android.util.Log.w("BattyUsage", "left app usage out of the report", e);
+            android.util.Log.w("BatronUsage", "left app usage out of the report", e);
         }
         return report;
     }
@@ -321,7 +321,7 @@ final class Reporter {
             LiveSyncService.routeWorks();
             // Same Wi‑Fi as the Mac: keep Wireless debugging on, so the Mac can install builds.
             if (ROUTE_WIFI.equals(route)) WirelessDebugging.keepOn(context);
-            // A newer Batty on offer from the Mac: fetched over this same route.
+            // A newer Batron on offer from the Mac: fetched over this same route.
             Updater.offer(context, status, base, token);
             return true;
         } catch (Exception e) {

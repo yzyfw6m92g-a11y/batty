@@ -1,9 +1,9 @@
 #!/bin/bash
-# Builds Batty.app next to this script. (The Swift package keeps its working name, BatteryBar.)
+# Builds Batron.app next to this script. (The Swift package keeps its working name, BatteryBar.)
 #
 #   ./build.sh                 this Mac's architecture
 #   ./build.sh --universal     Apple silicon and Intel in one app (what releases ship)
-#   ./build.sh --dmg           universal, then Batty.dmg next to the app
+#   ./build.sh --dmg           universal, then Batron.dmg next to the app
 #   ./build.sh --install       build, put it in /Applications and start it
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -24,10 +24,10 @@ else
     BIN=".build/release"
 fi
 
-APP="Batty.app"
+APP="Batron.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
-cp "$BIN/BatteryBar" "$APP/Contents/MacOS/Batty"
+cp "$BIN/BatteryBar" "$APP/Contents/MacOS/Batron"
 cp Info.plist "$APP/Contents/Info.plist"
 mkdir -p "$APP/Contents/Resources"
 cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
@@ -44,7 +44,7 @@ codesign --force --sign - --entitlements Widget/Widget.entitlements "$APPEX"
 codesign --force --sign - "$APP"
 
 # macOS's app registry (LaunchServices) notices app bundles wherever they appear, so the build
-# output becomes a second "Batty" next to the installed one. Two copies with the same identifier
+# output becomes a second "Batron" next to the installed one. Two copies with the same identifier
 # but different builds are one way WidgetKit loses track of the desktop widget: keep the registry
 # to the installed copy only.
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
@@ -57,13 +57,20 @@ if [ "$MODE" = "--dmg" ]; then
     STAGE="$(mktemp -d)"
     cp -R "$APP" "$STAGE/"
     ln -s /Applications "$STAGE/Applications"
-    rm -f Batty.dmg
-    hdiutil create -volname "Batty" -srcfolder "$STAGE" -ov -format UDZO -fs HFS+ Batty.dmg >/dev/null
+    rm -f Batron.dmg
+    hdiutil create -volname "Batron" -srcfolder "$STAGE" -ov -format UDZO -fs HFS+ Batron.dmg >/dev/null
     rm -rf "$STAGE"
-    echo "Built $(pwd)/Batty.dmg"
+    echo "Built $(pwd)/Batron.dmg"
 elif [ "$MODE" = "--install" ]; then
     # Put it in /Applications and run it from there (the copy "Open at Login" points to).
+    pkill -x Batron 2>/dev/null || true
+    # The app's former name (before 1.6): the same app under another file name. Two copies with one
+    # identifier confuse macOS's registry and the desktop widget, so the old one goes.
     pkill -x Batty 2>/dev/null || true
+    if [ -d "/Applications/Batty.app" ]; then
+        "$LSREGISTER" -u "/Applications/Batty.app" 2>/dev/null || true
+        rm -rf "/Applications/Batty.app"
+    fi
     pkill -f 'BatteryWidget.appex' 2>/dev/null || true     # the old widget process
     rm -rf "/Applications/$APP"
     cp -R "$APP" "/Applications/$APP"

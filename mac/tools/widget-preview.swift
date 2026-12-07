@@ -2,7 +2,7 @@
 // swiftc -parse-as-library -D WIDGET_PREVIEW Sources/BatteryWidget/BatteryWidget.swift tools/widget-preview.swift -o widget-preview
 //   ./widget-preview out.png [--live]
 //
-// Rows: full colour (Batty's dark card); then the Liquid Glass styles, where macOS repaints the
+// Rows: full colour (Batron's dark card); then the Liquid Glass styles, where macOS repaints the
 // widget in one colour keeping only opacity: clear on a dark wallpaper, tinted, and clear on a
 // light wallpaper. Offscreen renders can't run the system's own glass pass, so the glass tiles
 // are drawn the way it treats them: content in one colour, frosted background.

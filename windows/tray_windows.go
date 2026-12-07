@@ -28,7 +28,7 @@ func setupTray(app *App, panel *Panel) *winUI {
 func (ui *winUI) ready() {
 	ui.refreshTray()
 	if ui.panel != nil {
-		open := systray.AddMenuItem("Open Batty", "Show your batteries")
+		open := systray.AddMenuItem("Open Batron", "Show your batteries")
 		go func() {
 			for range open.ClickedCh {
 				ui.panel.w.Dispatch(ui.panel.Open)
@@ -36,11 +36,11 @@ func (ui *winUI) ready() {
 		}()
 		systray.AddSeparator()
 	}
-	ui.autostart = systray.AddMenuItemCheckbox("Start with Windows", "Open Batty when you sign in", autostartEnabled())
+	ui.autostart = systray.AddMenuItemCheckbox("Start with Windows", "Open Batron when you sign in", autostartEnabled())
 	ui.tailscale = systray.AddMenuItem("Copy Tailscale address", "For phones away from home Wi‑Fi")
 	ui.tailscale.Hide()
 	systray.AddSeparator()
-	quit := systray.AddMenuItem("Quit Batty", "")
+	quit := systray.AddMenuItem("Quit Batron", "")
 	go func() {
 		for {
 			select {

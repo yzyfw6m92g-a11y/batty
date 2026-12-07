@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds Batty for Windows (64-bit Intel/AMD and ARM) from any OS with Go installed.
-#   VERSION=1.4.0 ./build.sh      → dist/Batty-windows-x64.exe, dist/Batty-windows-arm64.exe
+# Builds Batron for Windows (64-bit Intel/AMD and ARM) from any OS with Go installed.
+#   VERSION=1.4.0 ./build.sh      → dist/Batron-windows-x64.exe, dist/Batron-windows-arm64.exe
 set -euo pipefail
 cd "$(dirname "$0")"
 VERSION="${VERSION:-0.0.0}"
@@ -15,6 +15,6 @@ for arch in amd64 arm64; do
     # -trimpath: no paths from the build machine end up inside the program.
     GOOS=windows GOARCH=$arch go build -trimpath \
         -ldflags "-H windowsgui -s -w -X main.version=$VERSION" \
-        -o "dist/Batty-windows-$name.exe" .
-    echo "Built dist/Batty-windows-$name.exe"
+        -o "dist/Batron-windows-$name.exe" .
+    echo "Built dist/Batron-windows-$name.exe"
 done

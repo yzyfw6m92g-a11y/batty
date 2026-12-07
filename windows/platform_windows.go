@@ -179,7 +179,7 @@ func autostartEnabled() bool {
 		return false
 	}
 	defer k.Close()
-	_, _, err = k.GetStringValue("Batty")
+	_, _, err = k.GetStringValue("Batron")
 	return err == nil
 }
 

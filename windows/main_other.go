@@ -2,7 +2,7 @@
 
 package main
 
-// Batty is a Windows app; on other systems `go run . -preview` serves its panel with sample
+// Batron is a Windows app; on other systems `go run . -preview` serves its panel with sample
 // data at http://127.0.0.1:47830, plus the phone server on -port, to try the shared code.
 
 import (
@@ -26,7 +26,7 @@ func (previewUI) Quit()       { os.Exit(0) }
 func main() {
 	port := flag.Int("port", 47899, "phone server port (47821 is the real one)")
 	ui := flag.Int("ui", 47830, "preview page port")
-	dir := flag.String("data", filepath.Join(os.TempDir(), "batty-preview"), "data folder")
+	dir := flag.String("data", filepath.Join(os.TempDir(), "batron-preview"), "data folder")
 	flag.Parse()
 
 	store := NewStore(*dir)

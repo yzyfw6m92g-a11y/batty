@@ -39,7 +39,7 @@ jobs:
       - name: Run the x64 build end to end
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath dist/Batty-windows-x64.exe -ArgumentList '--selftest', "$PWD/selftest" -Wait -PassThru
+          $p = Start-Process -FilePath dist/Batron-windows-x64.exe -ArgumentList '--selftest', "$PWD/selftest" -Wait -PassThru
           Get-Content selftest/results.json -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { throw "self-test failed with exit code $($p.ExitCode)" }
       - uses: actions/upload-artifact@v4
@@ -72,15 +72,15 @@ jobs:
         run: ./build.sh --dmg
       - name: Check the app
         run: |
-          lipo -archs Batty.app/Contents/MacOS/Batty | grep -q "x86_64 arm64"
-          codesign --verify --deep Batty.app
-          hdiutil verify Batty.dmg
-          ./Batty.app/Contents/MacOS/Batty --render-preview panel.png --appkit
+          lipo -archs Batron.app/Contents/MacOS/Batron | grep -q "x86_64 arm64"
+          codesign --verify --deep Batron.app
+          hdiutil verify Batron.dmg
+          ./Batron.app/Contents/MacOS/Batron --render-preview panel.png --appkit
       - uses: actions/upload-artifact@v4
         with:
           name: mac
           path: |
-            mac/Batty.dmg
+            mac/Batron.dmg
             mac/panel.png
           if-no-files-found: error
 
@@ -96,20 +96,20 @@ jobs:
       - name: Collect files
         run: |
           mkdir dist
-          cp artifacts/mac/Batty.dmg artifacts/windows/*.exe dist/
+          cp artifacts/mac/Batron.dmg artifacts/windows/*.exe dist/
           cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<'NOTES'
-          **Mac:** `Batty.dmg` (macOS 14+, Apple silicon and Intel). Drag Batty to Applications. The first time, open it from System Settings → Privacy & Security → Open Anyway.
+          **Mac:** `Batron.dmg` (macOS 14+, Apple silicon and Intel). Drag Batron to Applications. The first time, open it from System Settings → Privacy & Security → Open Anyway.
 
-          **Windows:** `Batty-windows-x64.exe` for most PCs, `Batty-windows-arm64.exe` for ARM (Snapdragon) PCs. If "Windows protected your PC" appears: More info → Run anyway. Batty installs itself for your account; allow it on private networks when the firewall asks.
+          **Windows:** `Batron-windows-x64.exe` for most PCs, `Batron-windows-arm64.exe` for ARM (Snapdragon) PCs. If "Windows protected your PC" appears: More info → Run anyway. Batron installs itself for your account; allow it on private networks when the firewall asks.
 
-          **Android:** `Batty-android.apk` (Android 12+).
+          **Android:** `Batron-android.apk` (Android 12+).
 
           See the [README](https://github.com/${{ github.repository }}#download) for details.
           NOTES
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
-            --title "Batty ${GITHUB_REF_NAME#v}" --notes-file notes.md
+            --title "Batron ${GITHUB_REF_NAME#v}" --notes-file notes.md

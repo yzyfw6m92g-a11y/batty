@@ -252,7 +252,7 @@ private struct HTTPRequest {
     let bearer: String?
     /// "?hold=N" on /wait.
     let holdSeconds: Double?
-    /// "X-Batty-Widget: 1": the request comes from the desktop widget.
+    /// "X-Batron-Widget: 1": the request comes from the desktop widget.
     let fromWidget: Bool
 
     init?(_ data: Data) {
@@ -273,7 +273,7 @@ private struct HTTPRequest {
             // Clamped: a negative length used to crash the app when the body was sliced.
             case "content-length": contentLength = min(max(Int(value) ?? 0, 0), 1_000_000)
             case "authorization" where value.hasPrefix("Bearer "): bearer = String(value.dropFirst(7))
-            case "x-batty-widget": fromWidget = value == "1"
+            case "x-batron-widget": fromWidget = value == "1"
             default: break
             }
         }

@@ -33,7 +33,7 @@ import java.util.concurrent.TimeUnit;
 final class AppUsage {
     static final String DUMP = "android.permission.DUMP";
     static final String USAGE_STATS = "android.permission.PACKAGE_USAGE_STATS";
-    private static final String TAG = "BattyUsage";
+    private static final String TAG = "BatronUsage";
 
     enum Status { OK, NEEDS_SETUP, UNAVAILABLE }
 
@@ -234,7 +234,7 @@ final class AppUsage {
                 } catch (java.io.IOException ignored) {
                     // Cut short by the timeout below.
                 }
-            }, "batty-usage-reader");
+            }, "batron-usage-reader");
             reader.start();
             reader.join(TIMEOUT_MS);
             if (reader.isAlive()) {

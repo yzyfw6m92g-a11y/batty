@@ -76,7 +76,7 @@ public class LiveSyncService extends Service {
                 PendingIntent.FLAG_IMMUTABLE);
         Notification notification = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
-                .setContentTitle("Batty")
+                .setContentTitle("Batron")
                 .setContentText("Keeping your computer up to date")
                 .setContentIntent(open)
                 .setOngoing(true)

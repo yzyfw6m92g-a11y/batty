@@ -1,6 +1,6 @@
 import Foundation
 
-/// `Batty --selftest-power`: checks the per-app power logic with made-up readings, then
+/// `Batron --selftest-power`: checks the per-app power logic with made-up readings, then
 /// (with `--live`) samples this Mac for a few seconds and prints what it finds.
 enum PowerSelfTest {
     private static var failures = 0
@@ -13,9 +13,9 @@ enum PowerSelfTest {
     private static let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     private static let appA = AppGroup(id: "/Applications/A.app", name: "A", path: "/Applications/A.app")
     private static let appB = AppGroup(id: "/Applications/B.app", name: "B", path: "/Applications/B.app")
-    private static let me = AppGroup(id: "/Applications/Batty.app", name: "Batty", path: "/Applications/Batty.app")
+    private static let me = AppGroup(id: "/Applications/Batron.app", name: "Batron", path: "/Applications/Batron.app")
 
-    /// A reading `seconds` after t0. `joules`/`gpu` are cumulative totals per pid (pid 1 = A, 2 = B, 3 = Batty).
+    /// A reading `seconds` after t0. `joules`/`gpu` are cumulative totals per pid (pid 1 = A, 2 = B, 3 = Batron).
     /// The battery's charge counter falls by this many mAh per joule at the test's 12 V.
     private static let mAhPerJoule = 1 / (12 * 3.6)
 
@@ -114,7 +114,7 @@ enum PowerSelfTest {
         tracker.ingest(reading(at: 100, joules: [1: 40], gpu: [1: 70], gpuUtilization: 10))
         check(tracker.snapshot.heavy == nil, "…but not when the GPU as a whole is idle")
 
-        // 7. Batty never accuses itself.
+        // 7. Batron never accuses itself.
         tracker = AppPowerTracker()
         tracker.ingest(reading(at: 0, joules: [3: 0]), selfID: me.id)
         tracker.ingest(reading(at: 100, joules: [3: 900]), selfID: me.id)   // 9 W

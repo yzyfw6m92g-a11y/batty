@@ -23,7 +23,7 @@ enum WidgetPolicy {
 
 /// Notices when macOS has stopped reloading the widget, and fixes it.
 ///
-/// What goes wrong: after Batty is updated in place (a new build number), macOS's app registry can
+/// What goes wrong: after Batron is updated in place (a new build number), macOS's app registry can
 /// still describe the old widget, and WidgetKit then rejects every reload ("Bundle version did not
 /// match"). The widget stays frozen; it doesn't recover by itself. Re-registering the app cures it.
 @MainActor
@@ -36,7 +36,7 @@ final class WidgetHealth {
 
     /// How long after asking for a reload to look for the widget's answer (a healthy reload takes
     /// about a second), and how many unanswered requests in a row count as stuck.
-    /// (Tests shorten the wait: BATTY_WIDGET_CHECK_SECONDS.)
+    /// (Tests shorten the wait: BATRON_WIDGET_CHECK_SECONDS.)
     private let checkDelay: TimeInterval
     private let missesNeeded = 2
     /// Repairs are cheap but not free: never more often than this.
@@ -46,7 +46,7 @@ final class WidgetHealth {
     var reload: (() -> Void)?
 
     init() {
-        checkDelay = ProcessInfo.processInfo.environment["BATTY_WIDGET_CHECK_SECONDS"].flatMap(TimeInterval.init) ?? 45
+        checkDelay = ProcessInfo.processInfo.environment["BATRON_WIDGET_CHECK_SECONDS"].flatMap(TimeInterval.init) ?? 45
     }
 
     /// The widget just fetched /status: it is alive and reloading.
@@ -74,7 +74,7 @@ final class WidgetHealth {
         if misses >= missesNeeded { repair() }
     }
 
-    /// Re-registers Batty with macOS and restarts the widget's process.
+    /// Re-registers Batron with macOS and restarts the widget's process.
     func repair(force: Bool = false) {
         guard force || Date().timeIntervalSince(lastRepair) >= repairEvery else { return }
         lastRepair = Date()
@@ -107,7 +107,7 @@ final class WidgetHealth {
     private nonisolated static let lsregister =
         "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
-    /// Registers the running copy of Batty with macOS afresh, so its record matches what is on disk
+    /// Registers the running copy of Batron with macOS afresh, so its record matches what is on disk
     /// (the new build number). Returns what it did.
     nonisolated static func reRegister(bundleURL: URL = Bundle.main.bundleURL) -> [String] {
         guard FileManager.default.isExecutableFile(atPath: lsregister) else { return ["lsregister not found"] }

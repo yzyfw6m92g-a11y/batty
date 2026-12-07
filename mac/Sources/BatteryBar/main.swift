@@ -2,6 +2,36 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
+/// The app was called Batty until 1.6. Its folders move to the new name once, so the Android build
+/// it hands out and its log carry on where they were. (Settings are kept under the app's
+/// identifier, which didn't change.)
+enum FormerName {
+    static func carryOver() {
+        let files = FileManager.default
+        let library = files.homeDirectoryForCurrentUser.appendingPathComponent("Library")
+        for (old, new) in [("Application Support/Batty", "Application Support/Batron"), ("Logs/Batty", "Logs/Batron")] {
+            let from = library.appendingPathComponent(old), to = library.appendingPathComponent(new)
+            guard files.fileExists(atPath: from.path), !files.fileExists(atPath: to.path) else { continue }
+            try? files.moveItem(at: from, to: to)
+        }
+        for (old, new) in [("Application Support/Batron/Android/Batty-android.apk", "Application Support/Batron/Android/Batron-android.apk"),
+                           ("Logs/Batron/Batty.log", "Logs/Batron/Batron.log")] {
+            let from = library.appendingPathComponent(old), to = library.appendingPathComponent(new)
+            guard files.fileExists(atPath: from.path), !files.fileExists(atPath: to.path) else { continue }
+            try? files.moveItem(at: from, to: to)
+        }
+        // "Open at Login" remembers where the app was: point it at the renamed copy, once.
+        let key = "formerName.loginItemMoved"
+        if !UserDefaults.standard.bool(forKey: key), Bundle.main.bundlePath.hasSuffix("/Batron.app") {
+            UserDefaults.standard.set(true, forKey: key)
+            if SMAppService.mainApp.status == .enabled {
+                try? SMAppService.mainApp.unregister()
+                try? SMAppService.mainApp.register()
+            }
+        }
+    }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let store = BatteryStore()
@@ -11,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var status: StatusController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        FormerName.carryOver()
         enableLoginItemOnFirstInstall()
 
         // Phone server first: syncing must never wait on anything else .
@@ -43,7 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// `Batty --render-preview out.png [--live] [--editing]` renders the panel to a PNG and exits.
+/// `Batron --render-preview out.png [--live] [--editing]` renders the panel to a PNG and exits.
 /// With --live it renders this Mac's real readings instead of sample data; --editing shows edit mode.
 @MainActor
 func renderPreview(to path: String, live: Bool) async {
@@ -88,7 +119,7 @@ func renderPreview(to path: String, live: Bool) async {
     exit(0)
 }
 
-/// `Batty --render-icon out.png`: the menu bar icon at several levels, on light and dark bars.
+/// `Batron --render-icon out.png`: the menu bar icon at several levels, on light and dark bars.
 @MainActor
 func renderIcons(to path: String) {
     // (percent, charging, low power, awake)
@@ -135,7 +166,7 @@ func renderIcons(to path: String) {
 
 let arguments = CommandLine.arguments
 if arguments.contains("--repair-widget") {
-    // Re-register this copy of Batty with macOS (the same repair the app does by itself).
+    // Re-register this copy of Batron with macOS (the same repair the app does by itself).
     for line in WidgetHealth.reRegister() { print(line) }
     exit(0)
 }

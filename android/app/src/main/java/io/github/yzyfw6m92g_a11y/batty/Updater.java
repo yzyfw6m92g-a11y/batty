@@ -21,13 +21,13 @@ import java.security.MessageDigest;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Installs newer Batty builds that the Mac offers, so an update never needs a cable or
+ * Installs newer Batron builds that the Mac offers, so an update never needs a cable or
  * Wireless debugging. Every sync reply can carry "android" (versionCode, versionName, sha256,
  * size); when that's newer than this app, the APK is downloaded from the Mac's /apk over the
  * route the sync just used, checked against the size and SHA-256, and installed.
  *
  * Android only accepts it when it's signed with the same key as this app. It installs without
- * asking once Batty is allowed to install apps (Settings → Apps → Special app access → Install
+ * asking once Batron is allowed to install apps (Settings → Apps → Special app access → Install
  * unknown apps); until then Android asks, and the app shows an "Install" line for that.
  *
  * Only on unmetered networks (home Wi‑Fi), and a version that failed is retried at most every
@@ -85,7 +85,7 @@ final class Updater {
             } finally {
                 busy.set(false);
             }
-        }, "batty-update").start();
+        }, "batron-update").start();
     }
 
     /** The version name of a downloaded update that needs the user's OK, or null. */
@@ -118,7 +118,7 @@ final class Updater {
             } finally {
                 busy.set(false);
             }
-        }, "batty-update").start();
+        }, "batron-update").start();
     }
 
     // MARK: - Results (from UpdateReceiver)

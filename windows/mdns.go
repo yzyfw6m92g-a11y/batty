@@ -12,7 +12,7 @@ const serviceType = "_batterybar._tcp"
 // advertiseZeroconf announces the server over mDNS with a Go responder (the fallback on
 // Windows, where the system's own responder is tried first).
 func advertiseZeroconf(name string, port int) (stop func(), err error) {
-	server, err := zeroconf.Register(instanceName(name), serviceType, "local.", port, []string{"app=batty"}, nil)
+	server, err := zeroconf.Register(instanceName(name), serviceType, "local.", port, []string{"app=batron"}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -23,7 +23,7 @@ func advertiseZeroconf(name string, port int) (stop func(), err error) {
 func instanceName(name string) string {
 	name = strings.TrimSpace(strings.ReplaceAll(name, ".", " "))
 	if name == "" {
-		name = "Batty"
+		name = "Batron"
 	}
 	return truncate(name, 60)
 }

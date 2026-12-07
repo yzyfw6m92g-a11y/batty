@@ -19,7 +19,7 @@ import (
 	"github.com/grandcat/zeroconf"
 )
 
-// selftest runs Batty end to end without installing anything, for the release build on
+// selftest runs Batron end to end without installing anything, for the release build on
 // GitHub's Windows machines: it reads this PC, takes a phone's report over HTTP the way the
 // Android app sends it, checks the replies, announces itself over mDNS, draws the tray icon,
 // opens the panel and photographs it (normal and edit mode). Results go to outDir.
@@ -102,9 +102,9 @@ func selftest(outDir string) int {
 
 	// mDNS: announce, then look for ourselves. Multicast may be blocked on the runner, so a
 	// miss is recorded but doesn't fail the run.
-	stop, err := advertise("Batty Selftest", port)
+	stop, err := advertise("Batron Selftest", port)
 	check("mdns announce", err == nil, fmt.Sprint(err))
-	results["mdns seen"] = browseFor("Batty Selftest", 5*time.Second)
+	results["mdns seen"] = browseFor("Batron Selftest", 5*time.Second)
 	if stop != nil {
 		defer stop()
 	}

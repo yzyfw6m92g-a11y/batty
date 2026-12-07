@@ -72,7 +72,7 @@ public class MainActivity extends Activity {
     /** Tablet/unfolded layout: batteries on the left, Bluetooth and settings on the right. */
     private boolean wide;
     private TextView status;
-    /** "Batty 1.4 is ready · Tap to install" (Updater). */
+    /** "Batron 1.4 is ready · Tap to install" (Updater). */
     private TextView update;
     /** Back-to-leave-edit-mode callback (an OnBackInvokedCallback; Object so API 31–32 never load it). */
     private Object exitEdit;
@@ -311,7 +311,7 @@ public class MainActivity extends Activity {
 
         if (!lists.haveMac && !editing) {
             left.addView(hint("Looking for your computer",
-                    "Open Batty on your Mac or PC and stay on the same Wi‑Fi."));
+                    "Open Batron on your Mac or PC and stay on the same Wi‑Fi."));
         }
 
         // The apps using the most power: the Mac's, then this device's; folded away until tapped.
@@ -350,7 +350,7 @@ public class MainActivity extends Activity {
 
         String waiting = Updater.waiting(this);
         update.setVisibility(waiting != null ? View.VISIBLE : View.GONE);
-        if (waiting != null) update.setText("Batty " + waiting + " is ready  ·  Tap to install");
+        if (waiting != null) update.setText("Batron " + waiting + " is ready  ·  Tap to install");
 
         if (editing) {
             status.setText("Drag ≡ to reorder. Tap a name to rename it. Tap the eye to hide a battery "
@@ -753,7 +753,7 @@ public class MainActivity extends Activity {
 
         new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Computer's Tailscale address")
-                .setMessage("In Batty on your computer: … → Copy Tailscale address. Leave empty to learn it automatically.")
+                .setMessage("In Batron on your computer: … → Copy Tailscale address. Leave empty to learn it automatically.")
                 .setView(box)
                 .setPositiveButton("Save", (d, w) -> {
                     Reporter.setRemoteHost(getApplicationContext(), input.getText().toString());
@@ -922,7 +922,7 @@ public class MainActivity extends Activity {
                 .setTitle("Which apps use the battery")
                 .setMessage("Android only shows other apps' battery use to an app it has been told to trust. "
                         + "Run these two lines once, on a computer with adb, with this device connected:\n\n"
-                        + commands + "\n\nBatty then runs one command, dumpsys batterystats --usage, and nothing else "
+                        + commands + "\n\nBatron then runs one command, dumpsys batterystats --usage, and nothing else "
                         + "with them. To turn it off again, run the same lines with revoke instead of grant.")
                 .setPositiveButton("Copy", (d, w) -> {
                     android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);

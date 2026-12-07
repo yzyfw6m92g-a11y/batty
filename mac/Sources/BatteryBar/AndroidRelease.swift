@@ -3,7 +3,7 @@ import Foundation
 
 /// The Android build this Mac hands out, so the phone and tablet can update themselves without
 /// a cable or Wireless debugging. `BatteryBarAndroid/publish.sh` puts it in
-/// ~/Library/Application Support/Batty/Android (the APK, then release.json with its version).
+/// ~/Library/Application Support/Batron/Android (the APK, then release.json with its version).
 /// It's listed in every status reply as "android" and served at GET /apk; a phone with an older
 /// version downloads it on Wi‑Fi and installs it. Android only accepts it when it's signed with
 /// the same key as the app already installed, so this can't be used to push some other app.
@@ -11,9 +11,9 @@ import Foundation
 enum AndroidRelease {
     static var folder: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Batty/Android", isDirectory: true)
+            .appendingPathComponent("Library/Application Support/Batron/Android", isDirectory: true)
     }
-    static var apkURL: URL { folder.appendingPathComponent("Batty-android.apk") }
+    static var apkURL: URL { folder.appendingPathComponent("Batron-android.apk") }
     static var infoURL: URL { folder.appendingPathComponent("release.json") }
 
     private struct Info: Decodable {

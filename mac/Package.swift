@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     targets: [
         .executableTarget(name: "BatteryBar", path: "Sources/BatteryBar"),
-        // Desktop / Notification Center widget, bundled as Batty.app/Contents/PlugIns/BatteryWidget.appex
+        // Desktop / Notification Center widget, bundled as Batron.app/Contents/PlugIns/BatteryWidget.appex
         .executableTarget(
             name: "BatteryWidget", path: "Sources/BatteryWidget",
             swiftSettings: [.unsafeFlags(["-application-extension"])],

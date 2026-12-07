@@ -17,7 +17,7 @@ struct AppEntry: Identifiable, Equatable {
     var watts: Double
     /// Share of the graphics chip's time it used in that window (0...1).
     var gpuBusy: Double
-    /// Energy used since the Mac was unplugged (or since Batty started), in watt-hours.
+    /// Energy used since the Mac was unplugged (or since Batron started), in watt-hours.
     var usedWh: Double
     /// Share of its energy (0...1) that came from short-lived processes it started (a build's
     /// compiler runs), counted through its "children" total.
@@ -59,7 +59,7 @@ struct AppPowerSnapshot: Equatable {
     var appScale = 1.0
 
     /// Processor energy that belongs to no listed app: macOS itself, system services and the
-    /// processes macOS doesn't let Batty look at. Only known with the chip's counters.
+    /// processes macOS doesn't let Batron look at. Only known with the chip's counters.
     var backgroundWatts: Double? {
         guard let chip, chip.cpu.isFinite, appsWatts.isFinite else { return nil }
         return max(0, chip.cpu - appsWatts)
@@ -314,7 +314,7 @@ struct AppPowerTracker {
     static let heavyGPUExit = 0.35
     /// macOS's per-app energy estimates run low against the chip's own processor counter: measured
     /// 60-71% under load and 49-68% idle (the rest is shared cluster power, kernel work and processes
-    /// Batty can't read). With the chip's counter available the apps are scaled up to match it, but
+    /// Batron can't read). With the chip's counter available the apps are scaled up to match it, but
     /// never down, and by at most this much: the idle shortfall is mostly system services that
     /// shouldn't be blamed on apps (so a share stays in "Other processor use"), and under load 1.4
     /// brought four busy processes to within 1% of the chip's increase.
@@ -691,8 +691,8 @@ final class AppPowerMonitor: ObservableObject {
     private var tracker = AppPowerTracker()
     private var timer: Timer?
     private var lastSample = Date.distantPast
-    private let queue = DispatchQueue(label: "batty.app-power", qos: .utility)
-    /// Batty's own bundle path, so it never accuses itself.
+    private let queue = DispatchQueue(label: "batron.app-power", qos: .utility)
+    /// Batron's own bundle path, so it never accuses itself.
     private let selfID = Bundle.main.bundlePath
 
     func start() {

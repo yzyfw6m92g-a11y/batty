@@ -1,18 +1,18 @@
 import Foundation
 
-/// A small log Batty keeps for itself at ~/Library/Logs/Batty/Batty.log: things that shouldn't
+/// A small log Batron keeps for itself at ~/Library/Logs/Batron/Batron.log: things that shouldn't
 /// happen and what was done about them (an impossible reading thrown away, the desktop widget
 /// repaired). macOS's own log is too busy to rely on: it drops messages.
 enum Diagnostics {
     static let url = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Logs/Batty/Batty.log")
+        .appendingPathComponent("Library/Logs/Batron/Batron.log")
 
-    private static let queue = DispatchQueue(label: "batty.diagnostics", qos: .utility)
+    private static let queue = DispatchQueue(label: "batron.diagnostics", qos: .utility)
     /// When the file passes this size, only the newest part is kept.
     private static let maxBytes = 200_000
 
     static func log(_ message: String) {
-        NSLog("Batty: %@", message)
+        NSLog("Batron: %@", message)
         let line = "\(ISO8601DateFormatter().string(from: Date())) \(message)\n"
         queue.async {
             let manager = FileManager.default

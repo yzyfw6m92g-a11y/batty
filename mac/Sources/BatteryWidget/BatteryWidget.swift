@@ -4,7 +4,7 @@ import WidgetKit
 
 // MARK: - Data
 //
-// The widget runs sandboxed in its own process. It asks the running Batty app for
+// The widget runs sandboxed in its own process. It asks the running Batron app for
 // everything over localhost (the same /status the phones use). If the app isn't running it
 // still shows this Mac's own battery, read directly.
 
@@ -124,7 +124,7 @@ enum Source {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:47821/status")!)
         request.timeoutInterval = 2
         // Tells the app this is the widget fetching: its proof that macOS is reloading the widget.
-        request.setValue("1", forHTTPHeaderField: "X-Batty-Widget")
+        request.setValue("1", forHTTPHeaderField: "X-Batron-Widget")
         guard let (data, _) = try? await URLSession.shared.data(for: request),
               let status = try? JSONDecoder().decode(WireStatus.self, from: data) else { return nil }
         var rows: [Row] = []
@@ -217,7 +217,7 @@ private enum Palette {
     static let charging = Color(red: 0x32 / 255, green: 0xD7 / 255, blue: 0x4B / 255)
 }
 
-/// Full colour is Batty's own dark card. In the tinted and clear styles (Liquid Glass, and the
+/// Full colour is Batron's own dark card. In the tinted and clear styles (Liquid Glass, and the
 /// monochrome desktop style) macOS repaints everything in one colour and keeps only how opaque
 /// each layer is: a dark grey and a white come out the same, and red and green are lost. So in
 /// those styles levels are told apart by opacity and shape, and low/charging get symbols.
@@ -347,7 +347,7 @@ private struct Empty: View {
     var body: some View {
         VStack(spacing: 6) {
             Image(systemName: "battery.75percent").font(.system(size: 18, weight: .light))
-            Text("Open Batty").font(.system(size: 11))
+            Text("Open Batron").font(.system(size: 11))
         }
         .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

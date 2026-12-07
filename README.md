@@ -1,17 +1,17 @@
-# Batty
+# Batron
 
 Every battery you own, at a glance: your computer, the Bluetooth things connected to it, and
-your Android phone and tablet with their earbuds and watches. Batty sits in the Mac menu bar or
+your Android phone and tablet with their earbuds and watches. Batron sits in the Mac menu bar or
 the Windows system tray, and puts the same list on your Android home screen.
 
 <p>
-  <img src="docs/mac-panel.png" width="300" alt="Batty on a Mac: the Mac's battery, Stay Awake, Bluetooth devices, a phone and a tablet">
+  <img src="docs/mac-panel.png" width="300" alt="Batron on a Mac: the Mac's battery, Stay Awake, Bluetooth devices, a phone and a tablet">
   &nbsp;&nbsp;
-  <img src="docs/windows-panel.png" width="300" alt="Batty on Windows: the same panel above the system tray">
+  <img src="docs/windows-panel.png" width="300" alt="Batron on Windows: the same panel above the system tray">
 </p>
 
 - **One list for everything.** The computer's battery with how fast it's charging, Bluetooth
-  accessories (headphones, mice, keyboards, trackpads), and every phone and tablet running Batty,
+  accessories (headphones, mice, keyboards, trackpads), and every phone and tablet running Batron,
   plus whatever is connected to those.
 - **Charging speed.** Each device shows the watts going into its battery while it charges
   ("Charging · 18 W"), visible from all the others. The charger supplies a little more (the device
@@ -37,54 +37,54 @@ Get the files from the [latest release](https://github.com/yzyfw6m92g-a11y/batty
 
 | | File | Needs |
 |---|---|---|
-| **Mac** | `Batty.dmg` | macOS 14 or later, Apple silicon or Intel |
-| **Windows** | `Batty-windows-x64.exe` (most PCs) or `Batty-windows-arm64.exe` (Snapdragon / ARM PCs) | Windows 10 (1809) or Windows 11 |
-| **Android** | `Batty-android.apk` | Android 12 or later |
+| **Mac** | `Batron.dmg` | macOS 14 or later, Apple silicon or Intel |
+| **Windows** | `Batron-windows-x64.exe` (most PCs) or `Batron-windows-arm64.exe` (Snapdragon / ARM PCs) | Windows 10 (1809) or Windows 11 |
+| **Android** | `Batron-android.apk` | Android 12 or later |
 
-Batty isn't signed by Apple or Microsoft, so each one asks once before it opens.
+Batron isn't signed by Apple or Microsoft, so each one asks once before it opens.
 
 ### Mac
 
-1. Open `Batty.dmg` and drag **Batty** into **Applications**.
-2. Open Batty. macOS says it can't check it: open **System Settings → Privacy & Security**,
-   scroll down, and click **Open Anyway** next to Batty.
-3. Batty appears in the menu bar and opens at login from then on. To add the desktop widget,
-   right-click the desktop → **Edit Widgets** → Batty.
+1. Open `Batron.dmg` and drag **Batron** into **Applications**.
+2. Open Batron. macOS says it can't check it: open **System Settings → Privacy & Security**,
+   scroll down, and click **Open Anyway** next to Batron.
+3. Batron appears in the menu bar and opens at login from then on. To add the desktop widget,
+   right-click the desktop → **Edit Widgets** → Batron.
 
 Low Power Mode and Stay Awake ask for your password once, the first time you use them.
 
 ### Windows
 
 1. Run the `.exe`. If Windows shows **"Windows protected your PC"**, click **More info → Run anyway**.
-2. Batty installs itself for your account (no admin rights needed), adds itself to the Start menu,
+2. Batron installs itself for your account (no admin rights needed), adds itself to the Start menu,
    starts with Windows, and opens above the tray.
-3. When Windows Firewall asks, allow Batty on **private networks**. That's how your phone reaches it.
+3. When Windows Firewall asks, allow Batron on **private networks**. That's how your phone reaches it.
 
-Click the battery in the tray for the panel, right-click it for the menu. To remove Batty, use
-**Settings → Apps → Installed apps → Batty → Uninstall**. Running a newer `.exe` updates it in place.
-Batty uses the WebView2 runtime that comes with Windows 11 (and almost every Windows 10 PC).
+Click the battery in the tray for the panel, right-click it for the menu. To remove Batron, use
+**Settings → Apps → Installed apps → Batron → Uninstall**. Running a newer `.exe` updates it in place.
+Batron uses the WebView2 runtime that comes with Windows 11 (and almost every Windows 10 PC).
 
 ### Android
 
-1. Open `Batty-android.apk` on your phone or tablet and allow your browser or Files app to install it.
-2. Open Batty, allow nearby devices (for Bluetooth batteries) and background running (so it can
+1. Open `Batron-android.apk` on your phone or tablet and allow your browser or Files app to install it.
+2. Open Batron, allow nearby devices (for Bluetooth batteries) and background running (so it can
    keep your computer up to date while the screen is off).
 3. On the same Wi‑Fi as your computer it finds it by itself. Long-press your home screen →
-   **Widgets** → Batty to add the widget.
+   **Widgets** → Batron to add the widget.
 
 **Which apps use the battery (optional).** Android keeps that from ordinary apps. To switch it on,
 connect the device and run these once, on a computer with
-[adb](https://developer.android.com/tools/adb) (replace nothing: the package name is Batty's):
+[adb](https://developer.android.com/tools/adb) (replace nothing: the package name is Batron's):
 
     adb shell pm grant io.github.yzyfw6m92g_a11y.batty android.permission.DUMP
     adb shell pm grant io.github.yzyfw6m92g_a11y.batty android.permission.PACKAGE_USAGE_STATS
 
-Batty then runs one command, `dumpsys batterystats --usage`, and nothing else with them: Android's
+Batron then runs one command, `dumpsys batterystats --usage`, and nothing else with them: Android's
 own per-app figures, the same as Settings → Battery. Undo it with `pm revoke` and the same lines.
 The app shows these lines (with a Copy button) under "Set up" until they're done.
 
 **Away from home:** install [Tailscale](https://tailscale.com) on the computer and the phone.
-Batty learns the computer's Tailscale address while you're home and uses it when you're out.
+Batron learns the computer's Tailscale address while you're home and uses it when you're out.
 
 ## How it works
 
@@ -102,7 +102,7 @@ It only answers home-network and Tailscale addresses, never the open internet.
 ## Building from source
 
 **Mac** (Xcode command line tools): `cd mac && ./build.sh --install` builds and installs
-`Batty.app`; `./build.sh --dmg` makes the universal disk image.
+`Batron.app`; `./build.sh --dmg` makes the universal disk image.
 
 **Windows** (Go 1.27, from any OS): `cd windows && VERSION=1.4.0 ./build.sh` writes both `.exe`s to
 `windows/dist`. `go test ./...` runs the shared tests, and `go run . -preview` serves the panel with

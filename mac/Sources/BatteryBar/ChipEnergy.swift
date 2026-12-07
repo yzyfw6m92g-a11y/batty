@@ -2,7 +2,7 @@ import Foundation
 
 /// What the chip itself says it has used, in joules since the Mac started.
 ///
-/// Per-app energy (proc_pid_rusage) only covers processor time of processes macOS lets Batty see:
+/// Per-app energy (proc_pid_rusage) only covers processor time of processes macOS lets Batron see:
 /// about a third of the Mac's processes (system services run as other users) are invisible to it, and
 /// graphics and memory belong to no process at all. The chip's own energy counters cover all of it.
 struct ChipEnergy: Equatable {
@@ -28,7 +28,7 @@ enum ChipPart { case cpu, gpu, neural, memory }
 
 /// Reads the chip's energy counters through IOReport, the library powermetrics itself uses. Unlike
 /// powermetrics it needs no administrator rights. It isn't a documented interface, so everything
-/// here fails soft: no library, no channels, or a surprise gives nil, and Batty carries on without
+/// here fails soft: no library, no channels, or a surprise gives nil, and Batron carries on without
 /// the extra detail.
 enum ChipMeter {
     /// Which part a channel of the "Energy Model" group belongs to. The group also holds per-core and
