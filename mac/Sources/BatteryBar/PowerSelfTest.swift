@@ -16,26 +16,34 @@ enum PowerSelfTest {
     private static let me = AppGroup(id: "/Applications/Batty.app", name: "Batty", path: "/Applications/Batty.app")
 
     /// A reading `seconds` after t0. `joules`/`gpu` are cumulative totals per pid (pid 1 = A, 2 = B, 3 = Batty).
+    /// The battery's charge counter falls by this many mAh per joule at the test's 12 V.
+    private static let mAhPerJoule = 1 / (12 * 3.6)
+
     private static func reading(at seconds: Double, joules: [pid_t: Double], gpu: [pid_t: Double] = [:],
                                 gpuUtilization: Int? = nil, systemMilliwatts: Double = 15_000,
                                 onBattery: Bool = true, quit: [pid_t] = [],
-                                accumulator: UInt64? = nil, loadNowWatts: Double? = nil,
-                                gaugeKnown: Bool = true, chip: ChipEnergy? = nil) -> PowerReading {
-        let samples = Int(seconds / 15)   // the gauge ticks about every 15 s
+                                charge: Double? = nil, chargeKnown: Bool = true, loadNowWatts: Double? = nil,
+                                gaugeKnown: Bool = true, chip: ChipEnergy? = nil,
+                                cpu: [pid_t: Double] = [:], children: [pid_t: Double] = [:],
+                                parents: [pid_t: pid_t] = [:], extraGroups: [pid_t: AppGroup] = [:]) -> PowerReading {
         var groups: [pid_t: AppGroup] = [1: appA, 2: appB, 3: me]
+        extraGroups.forEach { groups[$0.key] = $0.value }
         quit.forEach { groups[$0] = nil }   // a process that's no longer running
         return PowerReading(
             time: t0.addingTimeInterval(seconds),
             energyNJ: joules.filter { !quit.contains($0.key) }.mapValues { UInt64(min($0 * 1e9, 1.8e19)) },
             gpuNS: gpu.mapValues { UInt64(min($0 * 1e9, 1.8e19)) },
             gpuUtilization: gpuUtilization,
-            loadAccumulator: gaugeKnown ? (accumulator ?? UInt64(systemMilliwatts * Double(samples))) : nil,
-            loadCount: gaugeKnown ? UInt64(samples) : nil,
+            // A steady draw: the charge counter falls in step with it (10 000 mAh at t0).
+            chargeMilliampHours: gaugeKnown && chargeKnown && onBattery
+                ? (charge ?? 10_000 - systemMilliwatts / 1000 * seconds * mAhPerJoule) : nil,
+            batteryMillivolts: gaugeKnown ? 12_000 : nil,
             loadNowWatts: gaugeKnown ? (loadNowWatts ?? systemMilliwatts / 1000) : nil,
             onBattery: onBattery,
             batteryWh: 80,
             groups: groups,
-            chip: chip
+            chip: chip,
+            cpuSeconds: cpu, childSeconds: children, parents: parents
         )
     }
 
@@ -133,7 +141,7 @@ enum PowerSelfTest {
         tracker = AppPowerTracker()
         tracker.ingest(reading(at: 0, joules: [1: 0]))
         //     a negative load read as unsigned (about 1.8e16 W), with no new gauge tick to average:
-        tracker.ingest(reading(at: 10, joules: [1: 10], loadNowWatts: 1.8446744073709552e16))
+        tracker.ingest(reading(at: 10, joules: [1: 10], chargeKnown: false, loadNowWatts: 1.8446744073709552e16))
         check(tracker.snapshot.systemWatts == nil && tracker.snapshot.everythingElseWatts == nil,
               "glitch: an impossible instant load is ignored, not averaged in")
         tracker.ingest(reading(at: 70, joules: [1: 70]))
@@ -142,10 +150,15 @@ enum PowerSelfTest {
 
         tracker = AppPowerTracker()
         tracker.ingest(reading(at: 0, joules: [1: 0]))
-        //     the accumulator jumps by 9e18 with only four new ticks:
-        tracker.ingest(reading(at: 60, joules: [1: 60], accumulator: 9_000_000_000_000_000_000))
+        //     the charge counter drops by an impossible amount, or rises while on battery (recalibration):
+        tracker.ingest(reading(at: 60, joules: [1: 60], charge: 10_000 - 1e9))
         check(abs((tracker.snapshot.systemWatts ?? 0) - 15) < 0.5,
-              "glitch: an impossible gauge average falls back to the instant reading (15 W)")
+              "glitch: an impossible charge drop falls back to the instant reading (15 W)")
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0]))
+        tracker.ingest(reading(at: 60, joules: [1: 60], charge: 10_400))
+        check(abs((tracker.snapshot.systemWatts ?? 0) - 15) < 0.5 && tracker.takeRejections().count == 1,
+              "glitch: a charge counter that rises on battery is logged and the instant reading used")
 
         tracker = AppPowerTracker()
         tracker.ingest(reading(at: 0, joules: [1: 0, 2: 0]))
@@ -163,7 +176,7 @@ enum PowerSelfTest {
         //     and a glitch is reported (with its numbers) for the log, once.
         tracker = AppPowerTracker()
         tracker.ingest(reading(at: 0, joules: [1: 0]))
-        tracker.ingest(reading(at: 10, joules: [1: 10], loadNowWatts: 1.8e16))
+        tracker.ingest(reading(at: 10, joules: [1: 10], chargeKnown: false, loadNowWatts: 1.8e16))
         check(tracker.takeRejections().count == 1 && tracker.takeRejections().isEmpty, "glitch: it's logged once, then cleared")
 
         // 9. Parsing "pid 407, WindowServer" and app grouping.
@@ -185,16 +198,24 @@ enum PowerSelfTest {
 
         // 12. Plugged in, the gauge's "load" counts the power going into the battery too: a Mac using about
         //     15 W while charging at 38 W read 80 W on a 73 W adapter. No figure beats a wrong one.
-        check(AppPowerTracker.wholeMacWatts(onBattery: true, loadMilliwatts: 18_082, adapterMilliwatts: 0,
-                                            batteryMilliamps: -1491) == 18.082, "on battery: the gauge's load is the Mac's draw")
-        check(AppPowerTracker.wholeMacWatts(onBattery: false, loadMilliwatts: 80_657, adapterMilliwatts: 53_753,
-                                            batteryMilliamps: 3035) == nil, "plugged in and charging: no whole-Mac figure")
-        check(AppPowerTracker.wholeMacWatts(onBattery: false, loadMilliwatts: 12_300, adapterMilliwatts: 12_400,
-                                            batteryMilliamps: 20) == 12.4, "plugged in, battery idle: the adapter's output is the draw")
-        check(AppPowerTracker.wholeMacWatts(onBattery: false, loadMilliwatts: 12_300, adapterMilliwatts: 12_400,
-                                            batteryMilliamps: nil) == nil, "plugged in, battery current unknown: no figure")
-        check(AppPowerTracker.wholeMacWatts(onBattery: false, loadMilliwatts: 1, adapterMilliwatts: 9_000_000,
-                                            batteryMilliamps: 0) == nil, "plugged in: an impossible adapter figure is dropped")
+        check(abs((AppPowerTracker.wholeMacWatts(onBattery: true, batteryMillivolts: 10_800, batteryMilliamps: -5_565,
+                                                 adapterMilliwatts: nil) ?? 0) - 60.1) < 0.05,
+              "on battery: volts x amps, so a 60 W build reads 60 W (the gauge's own 16-bit load read -5.4 W)")
+        check(AppPowerTracker.wholeMacWatts(onBattery: true, batteryMillivolts: 12_000, batteryMilliamps: 300,
+                                            adapterMilliwatts: nil) == nil, "on battery but current flowing in: no figure")
+        check(AppPowerTracker.wholeMacWatts(onBattery: false, batteryMillivolts: 12_700, batteryMilliamps: 3035,
+                                            adapterMilliwatts: 53_753) == nil, "plugged in and charging: no whole-Mac figure")
+        check(AppPowerTracker.wholeMacWatts(onBattery: false, batteryMillivolts: 12_700, batteryMilliamps: 20,
+                                            adapterMilliwatts: 12_400) == 12.4, "plugged in, battery idle: the adapter's output is the draw")
+        check(AppPowerTracker.wholeMacWatts(onBattery: false, batteryMillivolts: 12_700, batteryMilliamps: nil,
+                                            adapterMilliwatts: 12_400) == nil, "plugged in, battery current unknown: no figure")
+        check(AppPowerTracker.wholeMacWatts(onBattery: false, batteryMillivolts: 12_700, batteryMilliamps: 0,
+                                            adapterMilliwatts: 9_000_000) == nil, "plugged in: an impossible adapter figure is dropped")
+        //     The charge counter gives exact averages: 60 W for a minute is 60 W, whatever the instant reading said.
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0], charge: 9_000, loadNowWatts: 20))
+        tracker.ingest(reading(at: 60, joules: [1: 60], charge: 9_000 - 60 * 60 * mAhPerJoule, loadNowWatts: 20))
+        check(abs((tracker.snapshot.systemWatts ?? 0) - 60) < 0.01, "on battery: the window's energy is the charge that left (60 W)")
         tracker = AppPowerTracker()
         tracker.ingest(reading(at: 0, joules: [1: 0], onBattery: false, gaugeKnown: false))
         tracker.ingest(reading(at: 60, joules: [1: 180], onBattery: false, gaugeKnown: false))
@@ -218,11 +239,11 @@ enum PowerSelfTest {
         tracker.ingest(reading(at: 0, joules: [1: 0], systemMilliwatts: 15_000))
         tracker.ingest(reading(at: 60, joules: [1: 60], systemMilliwatts: 15_000))
         tracker.ingest(reading(at: 120, joules: [1: 120], onBattery: false, gaugeKnown: false))
-        tracker.ingest(reading(at: 135, joules: [1: 135], loadNowWatts: 31.0))        // unplugged; the gauge still shows the charger's era
+        tracker.ingest(reading(at: 135, joules: [1: 135], charge: 9_000, loadNowWatts: 31.0))   // unplugged; the gauge still shows the charger's era
         check(abs((tracker.snapshot.systemWatts ?? 0) - 15.0) < 0.2, "unplugging: the gauge's first reading afterwards (31 W) isn't used")
-        tracker.ingest(reading(at: 195, joules: [1: 195], loadNowWatts: 31.0))        // window starts at 135, inside the settling time
+        tracker.ingest(reading(at: 195, joules: [1: 195], charge: 9_000 - 31 * 60 * mAhPerJoule, loadNowWatts: 31.0))   // starts inside the settling time
         check(abs((tracker.snapshot.systemWatts ?? 0) - 15.0) < 0.2, "unplugging: nor the window that starts inside the settling time")
-        tracker.ingest(reading(at: 255, joules: [1: 255], accumulator: 247_000, loadNowWatts: 13.0))   // starts at 195 (135 + 60): trusted again
+        tracker.ingest(reading(at: 255, joules: [1: 255], charge: 9_000 - (31 + 13) * 60 * mAhPerJoule, loadNowWatts: 13.0))   // starts at 195 (135 + 60): trusted again
         check((tracker.snapshot.systemWatts ?? 0) < 15.0, "unplugging: once settled, the new readings count again")
 
         // 13. The chip's own counters split the rest of the Mac's draw into measured parts.
@@ -284,6 +305,68 @@ enum PowerSelfTest {
               "channels: per-core parts (already in the totals) and PCIe are not added again")
         check(ChipMeter.joules(perUnit: "mJ") == 1e-3 && ChipMeter.joules(perUnit: "nJ") == 1e-9
               && ChipMeter.joules(perUnit: "bananas") == nil, "channels: known units convert, unknown ones are skipped")
+
+        // 14. A build: compiler processes start and end between readings, so they're never seen. Their time
+        //     reaches their parent's children total; it becomes energy at the rate live processes burn.
+        let cmake = AppGroup(id: "process:cmake", name: "cmake", path: nil)
+        let ninja = AppGroup(id: "process:ninja", name: "ninja", path: nil)
+        let clang = AppGroup(id: "process:clang", name: "clang", path: nil)
+        let build: [pid_t: AppGroup] = [9: cmake, 10: ninja, 11: clang, 12: clang]
+        tracker = AppPowerTracker()
+        //     t=0: cmake(9) -> ninja(10) -> clang(11) running; ninja has already reaped 5 s of compiler time.
+        tracker.ingest(reading(at: 0, joules: [9: 0, 10: 0, 11: 4], cpu: [9: 0.01, 10: 0.1, 11: 1.0],
+                               children: [9: 0, 10: 5.0], parents: [10: 9, 11: 10], extraGroups: build))
+        //     t=60: clang 11 finished (2 s in all), 30 s of compiler runs came and went, clang 12 is live
+        //     (8 J in 2 s of processor: 4 J per processor-second).
+        tracker.ingest(reading(at: 60, joules: [9: 0, 10: 0.2, 12: 8], cpu: [9: 0.01, 10: 0.15, 12: 2.0],
+                               children: [9: 0, 10: 5.0 + 2.0 + 30], parents: [10: 9, 12: 10], extraGroups: build))
+        snap = tracker.snapshot
+        let ninjaWatts = snap.apps.first { $0.name == "ninja" }?.watts ?? 0
+        //     New energy: clang 11's last second + 30 s of short runs = 31 s x 4 J/s = 124 J (+0.2 J own) over 60 s.
+        check(abs(ninjaWatts - (124 + 0.2) / 60) < 0.02, "build: the compiler runs nobody saw count for the tool that ran them (2.07 W)")
+        check((snap.apps.first { $0.name == "ninja" }?.startedShare ?? 0) > 0.95, "build: and it says that's mostly what it started")
+        check(abs((snap.apps.first { $0.name == "clang" }?.watts ?? 0) - 8.0 / 60) < 0.01, "build: a compiler still running counts as itself")
+        //     t=120: ninja (10) exits; cmake (9) now holds its whole total: 0.2 s own, the 37 s from before,
+        //     clang 12's 2 s (seen live at t=60, so already counted) and 8 s of new runs.
+        tracker.ingest(reading(at: 120, joules: [9: 0.01], cpu: [9: 0.012],
+                               children: [9: 0.2 + 37 + 2 + 8], parents: [:], extraGroups: build))
+        snap = tracker.snapshot
+        let cmakeJoules = (snap.apps.first { $0.name == "cmake" }?.watts ?? 0) * 120
+        //     Only what wasn't counted before: ninja's 0.05 s since t=60 and the 8 s of new runs = 8.05 s x 4 J/s.
+        check(abs(cmakeJoules - (8.05 * 4 + 0.01)) < 0.05, "build: when the tool exits, its parent gets only what wasn't counted yet")
+        check(tracker.takeRejections().isEmpty, "build: nothing in it looks like a glitch")
+        //     Busy idle apps on the efficiency cores mustn't set the rate: the tool's own running
+        //     processes do. Here an app burns 20 s of processor at 0.5 J/s; the build's live compiler 4 J/s.
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0, 10: 0], cpu: [1: 0, 10: 0.1],
+                               children: [10: 0], parents: [10: 9], extraGroups: [10: ninja]))
+        tracker.ingest(reading(at: 60, joules: [1: 10, 10: 0, 12: 4], cpu: [1: 20, 10: 0.1, 12: 1.0],
+                               children: [10: 30], parents: [10: 9, 12: 10], extraGroups: [10: ninja, 12: clang]))
+        check(abs((tracker.snapshot.apps.first { $0.name == "ninja" }?.watts ?? 0) - 30 * 4.0 / 60) < 0.05,
+              "build: finished runs are priced like the tool's running ones (4 J/s), not like idle apps (2 W)")
+        //     Next window with no compiler caught running: the tool's last rate is reused.
+        tracker.ingest(reading(at: 120, joules: [1: 20, 10: 0], cpu: [1: 40, 10: 0.1],
+                               children: [10: 30 + 1 + 15], parents: [10: 9], extraGroups: [10: ninja]))
+        let ninjaTotal = (tracker.snapshot.apps.first { $0.name == "ninja" }?.watts ?? 0) * 120
+        check(abs(ninjaTotal - (30 + 15) * 4.0) < 1, "build: with none running at the moment, its last rate is kept")
+        //     With the chip's counters: what the build started is already priced at its own measured rate and
+        //     isn't scaled again; what was read from running processes is. Chip CPU 6 W over 60 s (360 J):
+        //     the build's finished runs 120 J, live processes 68 J (app A 60, the running compiler 8).
+        tracker = AppPowerTracker()
+        tracker.ingest(reading(at: 0, joules: [1: 0, 10: 0], chip: chipAt(1000, 500, 20, 300), cpu: [1: 0, 10: 0.1],
+                               children: [10: 0], parents: [10: 9], extraGroups: [10: ninja]))
+        tracker.ingest(reading(at: 60, joules: [1: 60, 10: 0, 12: 8], chip: chipAt(1360, 500, 20, 300),
+                               cpu: [1: 30, 10: 0.1, 12: 2.0], children: [10: 30],
+                               parents: [10: 9, 12: 10], extraGroups: [10: ninja, 12: clang]))
+        snap = tracker.snapshot
+        check(abs((snap.apps.first { $0.name == "ninja" }?.watts ?? 0) - 2.0) < 0.01,
+              "build + chip: what the build started isn't scaled up (ninja 2.0 W, not 3.0)")
+        check(abs((snap.apps.first { $0.name == "A" }?.watts ?? 0) - 1.5) < 0.01 && abs(snap.appScale - 1.5) < 0.001,
+              "build + chip: running apps still are (A 1.0 -> 1.5 W)")
+        check(abs(snap.appsWatts - 3.7) < 0.01 && abs((snap.backgroundWatts ?? 0) - 2.3) < 0.02,
+              "build + chip: apps 3.7 W, the other 2.3 W stays 'other processor use'")
+        check(abs((snap.apps.first { $0.name == "ninja" }?.usedWh ?? 0) - 120.0 / 3600) < 0.0005,
+              "build + chip: and its battery use isn't scaled either")
 
         if live { runLive() }
         print(failures == 0 ? "\nall passed" : "\n\(failures) FAILED")

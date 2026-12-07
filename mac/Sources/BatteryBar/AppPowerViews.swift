@@ -229,6 +229,8 @@ struct PowerByAppSection: View {
             if percent >= 1 { parts.append("\(Int(percent.rounded()))% of battery") }
         }
         if app.gpuBusy >= 0.15 { parts.append("GPU \(Int((app.gpuBusy * 100).rounded()))%") }
+        // A build tool's figure is mostly the compiler runs it started; say so, or it looks wrong.
+        if app.startedShare >= 0.5 { parts.append("mostly what it started") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 

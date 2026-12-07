@@ -70,18 +70,14 @@ enum SystemBattery {
         return watts > 0.2 && watts < 250 ? watts : nil
     }
 
-    /// What the whole Mac is consuming right now, in watts, while running on battery. The battery
-    /// gauge reports it as SystemLoad (refreshed about every 15 s); current × voltage is the fallback.
+    /// What the whole Mac is consuming right now, in watts, while running on battery: the battery's
+    /// current × voltage. Not the gauge's SystemLoad figure: that is a 16-bit number that wraps past
+    /// 32.7 W (60.1 W read -5.4 W during a build), and past 65.5 W it would wrap to a small positive
+    /// number that looks real.
     static func drainWatts() -> Double? {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
         guard service != 0 else { return nil }
         defer { IOObjectRelease(service) }
-        if let telemetry = IORegistryEntryCreateCFProperty(service, "PowerTelemetryData" as CFString, kCFAllocatorDefault, 0)?
-            .takeRetainedValue() as? [String: Any],
-           let milliwatts = (telemetry["SystemLoad"] as? NSNumber)?.doubleValue {
-            let watts = milliwatts / 1000
-            if watts > 0.2 && watts < 250 { return watts }
-        }
         func number(_ key: String) -> Int64? {
             (IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?
                 .takeRetainedValue() as? NSNumber)?.int64Value

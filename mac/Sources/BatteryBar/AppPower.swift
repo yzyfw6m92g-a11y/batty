@@ -19,6 +19,9 @@ struct AppEntry: Identifiable, Equatable {
     var gpuBusy: Double
     /// Energy used since the Mac was unplugged (or since Batty started), in watt-hours.
     var usedWh: Double
+    /// Share of its energy (0...1) that came from short-lived processes it started (a build's
+    /// compiler runs), counted through its "children" total.
+    var startedShare: Double = 0
 }
 
 /// An app worth interrupting the user about.
@@ -85,8 +88,13 @@ struct PowerReading {
     var energyNJ: [pid_t: UInt64]
     var gpuNS: [pid_t: UInt64]
     var gpuUtilization: Int?
-    var loadAccumulator: UInt64?
-    var loadCount: UInt64?
+    /// The battery's own charge counter (mAh) and voltage (mV). On battery, the energy the Mac used
+    /// between two readings is the charge that left it times the voltage: the gauge's coulomb counter,
+    /// exact over any stretch. (Its "system load" figure can't be used: it wraps past 32.7 W.)
+    var chargeMilliampHours: Double?
+    var batteryMillivolts: Double?
+    /// The Mac's draw right now: battery volts x amps on battery, the adapter's output when plugged in
+    /// with the battery idle; nil while charging (see `AppPowerTracker.wholeMacWatts`).
     var loadNowWatts: Double?
     var onBattery: Bool
     var batteryWh: Double?
@@ -94,6 +102,12 @@ struct PowerReading {
     var groups: [pid_t: AppGroup]
     /// The chip's own energy counters (nil where unavailable).
     var chip: ChipEnergy? = nil
+    /// Per process: its own processor time, the time of the children it has already waited for
+    /// (seconds), and its parent. A compiler run that starts and ends between two readings is never
+    /// seen itself, but its time lands in its parent's children total.
+    var cpuSeconds: [pid_t: Double] = [:]
+    var childSeconds: [pid_t: Double] = [:]
+    var parents: [pid_t: pid_t] = [:]
 }
 
 struct AppGroup: Equatable {
@@ -119,9 +133,13 @@ enum PowerScanner {
         cacheLock.unlock()
         var alive: [pid_t: AppGroup] = [:]
 
+        var cpu: [pid_t: Double] = [:], children: [pid_t: Double] = [:], parents: [pid_t: pid_t] = [:]
         for pid in pids.prefix(count) where pid > 0 {
-            guard let nanojoules = energyNJ(pid) else { continue }
-            energy[pid] = nanojoules
+            guard let usage = usage(pid) else { continue }
+            energy[pid] = usage.energyNJ
+            cpu[pid] = usage.cpuSeconds
+            children[pid] = usage.childSeconds
+            if let parent = parent(of: pid) { parents[pid] = parent }
             if let cached = known[pid] {
                 alive[pid] = cached
             } else if let group = group(of: pid) {
@@ -135,25 +153,43 @@ enum PowerScanner {
 
         let gpu = gpuUsage()
         let onBattery = isOnBattery()
-        let load = systemLoad(onBattery: onBattery)
+        let gauge = batteryGauge(onBattery: onBattery)
         return PowerReading(
             time: now, energyNJ: energy, gpuNS: gpu.perPid, gpuUtilization: gpu.utilization,
-            loadAccumulator: load.accumulator, loadCount: load.count, loadNowWatts: load.watts,
+            chargeMilliampHours: gauge.milliampHours, batteryMillivolts: gauge.millivolts, loadNowWatts: gauge.watts,
             onBattery: onBattery, batteryWh: batteryCapacityWh(),
-            groups: alive, chip: ChipMeter.read()
+            groups: alive, chip: ChipMeter.read(),
+            cpuSeconds: cpu, childSeconds: children, parents: parents
         )
     }
 
     // MARK: Processes
 
-    private static func energyNJ(_ pid: pid_t) -> UInt64? {
+    /// Processor times in rusage are in machine ticks, not nanoseconds (125/3 ns each on Apple silicon).
+    private static let secondsPerTick: Double = {
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        return timebase.denom == 0 ? 1e-9 : Double(timebase.numer) / Double(timebase.denom) / 1e9
+    }()
+
+    private static func usage(_ pid: pid_t) -> (energyNJ: UInt64, cpuSeconds: Double, childSeconds: Double)? {
         var info = rusage_info_v6()
         let result = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
                 proc_pid_rusage(pid, RUSAGE_INFO_V6, $0)
             }
         }
-        return result == 0 ? info.ri_energy_nj : nil
+        guard result == 0 else { return nil }
+        let own = Double(info.ri_user_time &+ info.ri_system_time) * secondsPerTick
+        let reaped = Double(info.ri_child_user_time &+ info.ri_child_system_time) * secondsPerTick
+        return (info.ri_energy_nj, own, reaped)
+    }
+
+    private static func parent(of pid: pid_t) -> pid_t? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return pid_t(info.pbi_ppid)
     }
 
     /// The app a process belongs to: the outermost ".app" in its path, else its own name.
@@ -223,25 +259,24 @@ enum PowerScanner {
         IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
     }
 
-    /// The whole Mac's consumption: battery-gauge accumulators (exact averages over any window)
-    /// plus the latest instant reading. Only trustworthy on battery: see `wholeMacWatts`.
-    private static func systemLoad(onBattery: Bool) -> (accumulator: UInt64?, count: UInt64?, watts: Double?) {
+    /// The battery's charge counter, voltage, and the Mac's draw right now.
+    private static func batteryGauge(onBattery: Bool) -> (milliampHours: Double?, millivolts: Double?, watts: Double?) {
         let service = smartBattery()
         guard service != 0 else { return (nil, nil, nil) }
         defer { IOObjectRelease(service) }
-        guard let telemetry = IORegistryEntryCreateCFProperty(service, "PowerTelemetryData" as CFString, kCFAllocatorDefault, 0)?
-            .takeRetainedValue() as? [String: Any] else { return (nil, nil, nil) }
-        // These are signed integers (32-bit load and count, 64-bit accumulator). Read as unsigned, a
-        // momentary -1 would become 1.8 x 10^19: that is how "everything else" once showed a quadrillion watts.
-        func signed(_ key: String) -> Int64? { (telemetry[key] as? NSNumber)?.int64Value }
-        func counter(_ key: String) -> UInt64? { signed(key).flatMap { $0 >= 0 ? UInt64($0) : nil } }
-        let amperage = (IORegistryEntryCreateCFProperty(service, "Amperage" as CFString, kCFAllocatorDefault, 0)?
-            .takeRetainedValue() as? NSNumber)?.int64Value
-        let watts = AppPowerTracker.wholeMacWatts(onBattery: onBattery, loadMilliwatts: signed("SystemLoad"),
-                                                  adapterMilliwatts: signed("SystemPowerIn"), batteryMilliamps: amperage)
-        // The accumulators average the same figure, so they carry the same flaw off battery.
-        guard onBattery else { return (nil, nil, watts) }
-        return (counter("AccumulatedSystemLoad"), counter("SystemLoadAccumulatorCount"), watts)
+        // Signed: the current is negative while discharging (ioreg prints it as a huge unsigned number).
+        func number(_ key: String) -> Int64? {
+            (IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue() as? NSNumber)?.int64Value
+        }
+        let telemetry = IORegistryEntryCreateCFProperty(service, "PowerTelemetryData" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? [String: Any]
+        let adapter = (telemetry?["SystemPowerIn"] as? NSNumber)?.int64Value
+        let millivolts = number("Voltage")
+        let watts = AppPowerTracker.wholeMacWatts(onBattery: onBattery, batteryMillivolts: millivolts,
+                                                  batteryMilliamps: number("Amperage"), adapterMilliwatts: adapter)
+        let charge = number("AppleRawCurrentCapacity").flatMap { $0 > 0 ? Double($0) : nil }
+        return (onBattery ? charge : nil, millivolts.flatMap { $0 > 0 ? Double($0) : nil }, watts)
     }
 
     static func batteryCapacityWh() -> Double? {
@@ -296,19 +331,26 @@ struct AppPowerTracker {
         return watts > 0 && watts <= maxPlausibleWatts ? watts : nil
     }
 
-    /// The whole Mac's draw in watts from the battery gauge, or nil when it can't be told.
+    /// The whole Mac's draw in watts right now, or nil when it can't be told.
     ///
-    /// On battery the gauge's "system load" is exactly what the Mac uses (it matches the battery's own
-    /// volts x amps). Plugged in and charging it is not: it also counts the power going into the
-    /// battery, so a Mac using 15 W and charging at 38 W read 80 W on a 73 W adapter. There, what the
-    /// Mac itself uses can't be told apart from the charge, so nothing is reported. Plugged in with the
+    /// On battery: the battery's volts x amps (the current is negative while it drains). Not the gauge's
+    /// "SystemLoad" figure: that is a 16-bit number that wraps past 32.7 W (a Mac draining 60.1 W
+    /// during a build read -5.4 W). Plugged in and charging, what the Mac uses can't be told apart from
+    /// the charge (the gauge read 80 W on a 73 W adapter), so nothing is reported. Plugged in with the
     /// battery idle (full), the adapter's output is the Mac's draw.
-    static func wholeMacWatts(onBattery: Bool, loadMilliwatts: Int64?, adapterMilliwatts: Int64?,
-                              batteryMilliamps: Int64?) -> Double? {
-        if onBattery { return loadMilliwatts.flatMap(plausibleSystemWatts(milliwatts:)) }
+    static func wholeMacWatts(onBattery: Bool, batteryMillivolts: Int64?, batteryMilliamps: Int64?,
+                              adapterMilliwatts: Int64?) -> Double? {
+        if onBattery {
+            guard let volts = batteryMillivolts, let amps = batteryMilliamps, volts > 0, amps < 0 else { return nil }
+            return plausibleSystemWatts(milliwatts: -amps * volts / 1000)
+        }
         guard let milliamps = batteryMilliamps, abs(milliamps) < 100 else { return nil }
         return adapterMilliwatts.flatMap(plausibleSystemWatts(milliwatts:))
     }
+
+    /// Energy per second of processor time, for the time of processes that came and went between two
+    /// readings, when there's too little live work in a window to measure it.
+    static let defaultJoulesPerCPUSecond = 2.0
 
     private struct Window {
         var end: Date
@@ -319,6 +361,8 @@ struct AppPowerTracker {
         var onBattery: Bool
         /// The chip's own energy in the window, when both ends had counters.
         var chipJoules: ChipEnergy?
+        /// Per app: the part of `joules` that came from processes it started and has already waited for.
+        var startedJoules: [String: Double] = [:]
     }
 
     /// The gauge's figures lag a plug or unplug by up to half a minute (right after unplugging, a
@@ -327,9 +371,14 @@ struct AppPowerTracker {
 
     private var previous: PowerReading?
     private var sourceChangedAt: Date?
+    private var joulesPerCPUSecond: Double?
+    /// Per app: the energy per processor-second its started processes were last measured at.
+    private var startedRates: [String: Double] = [:]
     private var windows: [Window] = []
     private var names: [String: AppGroup] = [:]
     private var usedJoules: [String: Double] = [:]
+    /// The part of `usedJoules` from processes an app started that came and went between readings.
+    private var usedStartedJoules: [String: Double] = [:]
     private var since: Date?
     private var heavyID: String?
     private(set) var snapshot = AppPowerSnapshot()
@@ -360,6 +409,8 @@ struct AppPowerTracker {
 
         // Energy per app: each process's increase, added to its app.
         var joules: [String: Double] = [:]
+        var liveJoules = 0.0, liveCPU = 0.0
+        var descendantJoules: [pid_t: Double] = [:], descendantCPU: [pid_t: Double] = [:]
         for (pid, now) in reading.energyNJ {
             guard let group = reading.groups[pid] else { continue }
             names[group.id] = group
@@ -375,6 +426,66 @@ struct AppPowerTracker {
                 continue
             }
             joules[group.id, default: 0] += used
+            if let cpuNow = reading.cpuSeconds[pid] {
+                let cpuOld = before.cpuSeconds[pid].flatMap { cpuNow >= $0 ? $0 : nil } ?? 0
+                let cpu = cpuNow - cpuOld
+                liveJoules += used
+                liveCPU += cpu
+                // Also credit it to every ancestor: what a build tool's running compiler processes burn
+                // per second of processor is the best guide to what its finished ones burned.
+                var ancestor = reading.parents[pid]
+                var hops = 0
+                while let a = ancestor, a > 1, hops < 16 {
+                    descendantJoules[a, default: 0] += used
+                    descendantCPU[a, default: 0] += cpu
+                    ancestor = reading.parents[a]
+                    hops += 1
+                }
+            }
+        }
+
+        // Processes that started and ended between the two readings (a build runs thousands of
+        // one-second compiler processes) are never seen themselves. Their processor time shows up in
+        // their parent's children total once it has waited for them; it is turned into energy at the
+        // rate that parent's still-running descendants burn per second of processor (the same kind of
+        // work, on the same kind of core), else what this app's last such rate was, else everything
+        // live. (Everything live alone undercounts: idle apps on the efficiency cores drag it down; a
+        // compile loop costs about 4.4 J per processor-second on this Mac, an idle app well under 1.)
+        if liveCPU >= 0.5 { joulesPerCPUSecond = liveJoules / liveCPU }
+        let overallRate = joulesPerCPUSecond ?? Self.defaultJoulesPerCPUSecond
+        // A process that was seen last time and is gone now was already counted up to then: take that
+        // off the children total of its nearest ancestor still running, which now includes all of it.
+        var alreadyCounted: [pid_t: Double] = [:]
+        for (pid, cpu) in before.cpuSeconds where reading.cpuSeconds[pid] == nil {
+            var ancestor = before.parents[pid]
+            var hops = 0
+            while let a = ancestor, reading.cpuSeconds[a] == nil, hops < 32 { ancestor = before.parents[a]; hops += 1 }
+            if let a = ancestor, reading.cpuSeconds[a] != nil {
+                alreadyCounted[a, default: 0] += cpu + (before.childSeconds[pid] ?? 0)
+            }
+        }
+        var startedJoules: [String: Double] = [:]
+        for (pid, childNow) in reading.childSeconds {
+            guard let group = reading.groups[pid] else { continue }
+            // New since last time (or a recycled pid): everything its children used is new.
+            let childOld = before.childSeconds[pid].flatMap { childNow >= $0 ? $0 : nil } ?? 0
+            let grown = childNow - childOld - (alreadyCounted[pid] ?? 0)
+            guard grown > 0.001 else { continue }
+            // More processor time than the Mac has cores for the window is a corrupt counter.
+            guard grown <= seconds * 64 else {
+                reject("ignored an impossible children's time for \(group.name): \(grown) s in \(Int(seconds)) s")
+                continue
+            }
+            let rate: Double
+            if let cpu = descendantCPU[pid], cpu >= 0.2, let j = descendantJoules[pid], j > 0 {
+                rate = j / cpu
+                startedRates[group.id] = rate
+            } else {
+                rate = startedRates[group.id] ?? overallRate
+            }
+            let used = grown * rate
+            joules[group.id, default: 0] += used
+            startedJoules[group.id, default: 0] += used
         }
 
         var gpuSeconds: [String: Double] = [:]
@@ -393,24 +504,27 @@ struct AppPowerTracker {
             gpuSeconds[group.id, default: 0] += busy
         }
 
-        // The whole Mac's energy in the same window (battery gauge accumulators, milliwatts).
+        // The whole Mac's energy in the same window. On battery: the charge that left it times the
+        // voltage (the gauge's coulomb counter; over several windows the counter's 1 mAh steps cancel out).
+        // Otherwise, or if the counter misbehaves: the instant readings at both ends.
         // A figure that can't be real is skipped (the window then has no system figure), never used.
         var systemJoules: Double?
-        if gaugeSettled, let accNow = reading.loadAccumulator, let accOld = before.loadAccumulator,
-           let countNow = reading.loadCount, let countOld = before.loadCount,
-           countNow > countOld, accNow >= accOld {
-            let averageMilliwatts = Double(accNow - accOld) / Double(countNow - countOld)
-            if averageMilliwatts > 0 && averageMilliwatts / 1000 <= Self.maxPlausibleWatts {
-                systemJoules = averageMilliwatts / 1000 * seconds
+        if gaugeSettled, before.onBattery, reading.onBattery,
+           let chargeOld = before.chargeMilliampHours, let chargeNow = reading.chargeMilliampHours,
+           let voltsOld = before.batteryMillivolts, let voltsNow = reading.batteryMillivolts {
+            let joules = (chargeOld - chargeNow) * (voltsOld + voltsNow) / 2 / 1000 * 3.6
+            if joules >= 0 && joules / seconds <= Self.maxPlausibleWatts {
+                systemJoules = joules
             } else {
-                reject("ignored an impossible gauge average: load \(accOld)->\(accNow), ticks \(countOld)->\(countNow)")
+                reject("ignored a battery charge counter that moved \(chargeOld) -> \(chargeNow) mAh in \(Int(seconds)) s on battery")
             }
         }
-        if gaugeSettled, systemJoules == nil, let watts = reading.loadNowWatts {
-            if watts > 0 && watts <= Self.maxPlausibleWatts {
-                systemJoules = watts * seconds
+        if gaugeSettled, systemJoules == nil, let now = reading.loadNowWatts {
+            if now > 0 && now <= Self.maxPlausibleWatts {
+                let start = before.loadNowWatts.flatMap { $0 > 0 && $0 <= Self.maxPlausibleWatts ? $0 : nil } ?? now
+                systemJoules = (start + now) / 2 * seconds
             } else {
-                reject("ignored an impossible instant load: \(watts) W")
+                reject("ignored an impossible instant load: \(now) W")
             }
         }
 
@@ -429,16 +543,19 @@ struct AppPowerTracker {
         }
 
         windows.append(Window(end: reading.time, seconds: seconds, joules: joules, gpuSeconds: gpuSeconds,
-                              systemJoules: systemJoules, onBattery: reading.onBattery, chipJoules: chipJoules))
+                              systemJoules: systemJoules, onBattery: reading.onBattery, chipJoules: chipJoules,
+                              startedJoules: startedJoules))
         windows.removeAll { reading.time.timeIntervalSince($0.end) > Self.windowSeconds }
 
         // "Since unplugged": counts only while on battery, starts over after a charge.
         if reading.onBattery {
             if since == nil { since = before.time }
             for (id, j) in joules { usedJoules[id, default: 0] += j }
+            for (id, j) in startedJoules { usedStartedJoules[id, default: 0] += j }
         } else {
             since = nil
             usedJoules.removeAll()
+            usedStartedJoules.removeAll()
         }
 
         snapshot = makeSnapshot(latest: reading, selfID: selfID)
@@ -449,35 +566,49 @@ struct AppPowerTracker {
         guard span > 0 else { return AppPowerSnapshot() }
 
         var joules: [String: Double] = [:]
+        var started: [String: Double] = [:]
         var gpu: [String: Double] = [:]
         var system = 0.0, systemSeen = 0.0
-        var chip = ChipEnergy(), chipSeen = 0.0, appJoulesWithChip = 0.0
+        var chip = ChipEnergy(), chipSeen = 0.0, liveWithChip = 0.0, startedWithChip = 0.0
         for window in windows {
             for (id, j) in window.joules { joules[id, default: 0] += j }
             for (id, g) in window.gpuSeconds { gpu[id, default: 0] += g }
+            for (id, j) in window.startedJoules { started[id, default: 0] += j }
             if let s = window.systemJoules { system += s; systemSeen += window.seconds }
             if let c = window.chipJoules {
                 chip.cpu += c.cpu; chip.gpu += c.gpu; chip.neural += c.neural; chip.memory += c.memory
                 chipSeen += window.seconds
-                appJoulesWithChip += window.joules.values.reduce(0, +)
+                let startedHere = window.startedJoules.values.reduce(0, +)
+                startedWithChip += startedHere
+                liveWithChip += max(0, window.joules.values.reduce(0, +) - startedHere)
             }
         }
 
-        // Scale the apps up to the chip's processor total (never down, and by at most appScaleLimit).
-        let scale: Double = (chipSeen > 0 && appJoulesWithChip > 0)
-            ? min(Self.appScaleLimit, max(1, chip.cpu / appJoulesWithChip)) : 1
+        // Scale what was read from running processes up to the chip's processor total (never down, and by
+        // at most appScaleLimit). The estimate for processes that came and went between readings is left
+        // as it is: it's already priced at what the build's own running processes were measured to burn,
+        // and scaling it as well overshot (four parallel compiles: estimate 13.5 W against the chip's
+        // +15 W; scaled, 20 W), because the scale then hands macOS's unreadable services to the build.
+        let scale: Double = (chipSeen > 0 && liveWithChip > 0)
+            ? min(Self.appScaleLimit, max(1, (chip.cpu - startedWithChip) / liveWithChip)) : 1
+        /// An app's energy with only its live part scaled.
+        func scaled(_ total: Double, started: Double) -> Double {
+            let startedPart = min(max(0, started), total)
+            return (total - startedPart) * scale + startedPart
+        }
 
         let anyEnergy = joules.values.contains { $0 > 0 }
         // Only what's still running: an app that was quit stops being listed or called out at once,
         // though its energy still counts in the totals for the window it was running in.
         let running = Set(latest.groups.values.map(\.id))
         var apps: [AppEntry] = joules.compactMap { id, j in
-            let watts = j / span * scale
+            let watts = scaled(j, started: started[id] ?? 0) / span
             let gpuBusy = min(1, (gpu[id] ?? 0) / span)
             guard running.contains(id), watts >= Self.listFloorWatts || gpuBusy >= 0.05,
                   let group = names[id] else { return nil }
             return AppEntry(id: id, name: group.name, path: group.path, watts: watts, gpuBusy: gpuBusy,
-                            usedWh: (usedJoules[id] ?? 0) * scale / 3600)
+                            usedWh: scaled(usedJoules[id] ?? 0, started: usedStartedJoules[id] ?? 0) / 3600,
+                            startedShare: j > 0 ? min(1, (started[id] ?? 0) / j) : 0)
         }
         // Apps that only used the graphics chip (no processor energy to speak of) still count.
         for (id, g) in gpu where joules[id] == nil && g / span >= 0.05 {
@@ -487,7 +618,7 @@ struct AppPowerTracker {
         }
         apps.sort { ($0.watts, $0.gpuBusy) > ($1.watts, $1.gpuBusy) }
 
-        let appsWatts = joules.values.reduce(0, +) / span * scale
+        let appsWatts = scaled(joules.values.reduce(0, +), started: started.values.reduce(0, +)) / span
         var systemWatts: Double? = systemSeen > 0 ? system / systemSeen : nil
         if let w = systemWatts, !(w.isFinite && w > 0 && w <= Self.maxPlausibleWatts) { systemWatts = nil }
         let onBattery = latest.onBattery
@@ -501,7 +632,7 @@ struct AppPowerTracker {
             result.chip = ChipWatts(cpu: chip.cpu / chipSeen, gpu: chip.gpu / chipSeen,
                                     neural: chip.neural / chipSeen, memory: chip.memory / chipSeen)
             // "Background" is measured against the apps over the very same windows as the chip.
-            result.appsWatts = appJoulesWithChip / chipSeen * scale
+            result.appsWatts = (liveWithChip * scale + startedWithChip) / chipSeen
             result.appScale = scale
         }
         result.heavy = pickHeavy(apps: apps, systemWatts: systemWatts, gpuUtilization: latest.gpuUtilization,
@@ -539,6 +670,8 @@ struct AppPowerTracker {
     mutating func reset() {
         previous = nil
         sourceChangedAt = nil
+        joulesPerCPUSecond = nil
+        startedRates.removeAll()
         windows.removeAll()
         usedJoules.removeAll()
         since = nil
