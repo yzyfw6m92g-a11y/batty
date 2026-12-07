@@ -123,6 +123,9 @@ public final class FanHardware {
     private let smc: SMC
     private var sensorKeys: [FanSensor: [String]] = [:]
     public let fanCount: Int
+    /// A file to remember the sensor list in, so the next process doesn't have to look for it again.
+    /// Only trusted when root owns it and nobody else can write it.
+    public var sensorCache: String?
 
     /// nil on a Mac with no fans (a MacBook Air) or no readable controller.
     public init?() {
@@ -146,15 +149,42 @@ public final class FanHardware {
 
     /// The hottest sensor of a kind, in °C; nil when the Mac has none that read sensibly.
     public func temperature(_ sensor: FanSensor) -> Double? {
+        if sensorKeys.isEmpty, let cached = cachedSensorKeys() { sensorKeys = cached }
         if sensorKeys.isEmpty {
             let temperatureKeys = smc.allKeys().filter { $0.hasPrefix("T") }
             let silicon = temperatureKeys.contains { $0.hasPrefix("Tp") }
             for kind in FanSensor.allCases {
                 sensorKeys[kind] = temperatureKeys.filter { kind.matches($0, siliconKeys: silicon) }
             }
+            saveSensorKeys()
         }
         let readings = (sensorKeys[sensor] ?? []).compactMap { smc.read($0)?.number }.filter { $0 > 5 && $0 < 130 }
         return readings.max()
+    }
+
+    private func cachedSensorKeys() -> [FanSensor: [String]]? {
+        guard let path = sensorCache else { return nil }
+        var info = stat()
+        guard stat(path, &info) == 0, info.st_uid == 0, info.st_mode & 0o022 == 0,
+              let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+        var found: [FanSensor: [String]] = [:]
+        for line in text.split(separator: "\n") {
+            let words = line.split(separator: " ").map(String.init)
+            guard let name = words.first, let kind = FanSensor(rawValue: name) else { return nil }
+            let keys = Array(words.dropFirst())
+            guard keys.allSatisfy({ $0.utf8.count == 4 }) else { return nil }
+            found[kind] = keys
+        }
+        // Every kind listed, and at least one sensor among them: otherwise look again.
+        guard found.count == FanSensor.allCases.count, found.values.contains(where: { !$0.isEmpty }) else { return nil }
+        return found
+    }
+
+    private func saveSensorKeys() {
+        guard let path = sensorCache, getuid() == 0 else { return }
+        let text = FanSensor.allCases.map { ([$0.rawValue] + (sensorKeys[$0] ?? [])).joined(separator: " ") }.joined(separator: "\n") + "\n"
+        try? text.write(toFile: path, atomically: true, encoding: .utf8)
+        chmod(path, 0o644)
     }
 
     /// Takes a fan over and sets its speed. Needs root. True when the controller took both.

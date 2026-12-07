@@ -17,6 +17,19 @@ enum PrivilegedHelper {
 
     /// The installed fan helper is there and speaks this app's version (asking needs no root).
     static func fanHelperCurrent() -> Bool {
+        // Once it's current it stays current while this app runs (only this app replaces it), so
+        // don't ask again on every change of speed.
+        fanHelperLock.lock()
+        defer { fanHelperLock.unlock() }
+        if fanHelperKnownCurrent { return true }
+        fanHelperKnownCurrent = askFanHelperVersion()
+        return fanHelperKnownCurrent
+    }
+
+    private static let fanHelperLock = NSLock()
+    nonisolated(unsafe) private static var fanHelperKnownCurrent = false
+
+    private static func askFanHelperVersion() -> Bool {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: fanHelper)
         process.arguments = ["version"]

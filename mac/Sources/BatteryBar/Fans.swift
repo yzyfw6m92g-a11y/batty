@@ -33,7 +33,13 @@ final class FanController: ObservableObject {
     @Published var sensor: FanSensor
     @Published var startDegrees: Double
     @Published var fullDegrees: Double
+    /// A change is on its way to the fans. Normally a tenth of a second; `isBusy` only turns true
+    /// when it takes long enough to be worth showing (the password prompt, the first time).
+    private var inFlight = false
+    private var again = false
     @Published private(set) var isBusy = false
+    /// The last choice the fans really took: where to go back to if a change fails.
+    private var applied: Choice = .auto
     @Published private(set) var error: String?
     /// Another fan app is running: two programs setting the same fans undo each other.
     @Published private(set) var otherFanApp: String?
@@ -53,6 +59,7 @@ final class FanController: ObservableObject {
 
     init() {
         hardware = FanHardware()
+        hardware?.sensorCache = "/var/run/batron-fan.sensors"   // the helper's list, when it has made one
         available = hardware != nil
         rpm = defaults.object(forKey: "fan.rpm") as? Double ?? 3000
         sensor = (defaults.string(forKey: "fan.sensor")).flatMap(FanSensor.init(rawValue:)) ?? .processor
@@ -116,10 +123,10 @@ final class FanController: ObservableObject {
         timer = nil
         // Closed and on auto there is nothing to show or check.
         guard watching || choice != .auto else { return }
-        let timer = Timer(timeInterval: watching ? 2 : 30, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: watching ? 1 : 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
-        timer.tolerance = watching ? 0.5 : 5
+        timer.tolerance = watching ? 0.1 : 5
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -140,7 +147,7 @@ final class FanController: ObservableObject {
                 // The helper let go (the Mac got too hot, or it was stopped): say so, don't pretend.
                 // Only on readings taken well after the last change, and twice in a row: one taken
                 // while modes were being switched shows the fans free for a moment.
-                let settled = started == self.generation && !self.isBusy && Date().timeIntervalSince(self.lastApplied) > 6
+                let settled = started == self.generation && !self.inFlight && Date().timeIntervalSince(self.lastApplied) > 6
                 if self.choice != .auto, settled, !fans.isEmpty, !fans.contains(where: \.forced) {
                     self.unheldReadings += 1
                     if self.unheldReadings >= 2 {
@@ -170,14 +177,13 @@ final class FanController: ObservableObject {
 
     /// Tapping the active choice again goes back to automatic (as with Stay Awake).
     func select(_ wanted: Choice) {
-        guard !isBusy else { return }
         let previous = choice
         let new: Choice = wanted == choice ? .auto : wanted
         // Auto while already on auto still means something when the fans are held (a keeper of ours
         // left behind): let go of them.
         guard new != previous || (new == .auto && fans.contains(where: \.forced)) else { return }
         setChoice(new)
-        apply(allowPrompt: true, revertTo: previous)
+        apply(allowPrompt: true)
     }
 
     /// The speed or the sensor settings changed: save them, and send them if that mode is on.
@@ -190,7 +196,7 @@ final class FanController: ObservableObject {
         defaults.set(sensor.rawValue, forKey: "fan.sensor")
         defaults.set(startDegrees, forKey: "fan.start")
         defaults.set(fullDegrees, forKey: "fan.full")
-        if choice == .constant || choice == .sensor, !isBusy { apply(allowPrompt: true, revertTo: choice) }
+        if choice == .constant || choice == .sensor { apply(allowPrompt: true) }
     }
 
     /// Batron is quitting: give the fans back (the helper would within seconds anyway).
@@ -205,27 +211,47 @@ final class FanController: ObservableObject {
         schedule()
     }
 
-    /// Sends the current choice to the helper. If that fails (the password prompt was cancelled, the
-    /// fans refused), the choice goes back to `revertTo`; the next reading then shows what is really
-    /// in force.
-    private func apply(allowPrompt: Bool, revertTo: Choice = .auto) {
+    /// Sends the current choice to the helper. Changes made while one is on its way aren't queued
+    /// one by one: when it lands, the newest is sent. If it fails (the password prompt was
+    /// cancelled, the fans refused), the choice goes back to what the fans last took.
+    private func apply(allowPrompt: Bool) {
+        guard !inFlight else { again = true; return }
         let mode = self.mode
+        let sent = choice
         let arguments = mode == .auto ? ["auto"] : ["hold", String(ProcessInfo.processInfo.processIdentifier)] + mode.arguments
-        isBusy = true
+        inFlight = true
         error = nil
         generation += 1
-        Task.detached {
+        let round = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, self.inFlight, self.generation == round else { return }
+            self.isBusy = true
+        }
+        Task.detached(priority: .userInitiated) {
             let ok = PrivilegedHelper.runFan(arguments, allowPrompt: allowPrompt)
             await MainActor.run {
+                self.inFlight = false
                 self.isBusy = false
                 self.generation += 1
                 self.lastApplied = Date()
                 self.unheldReadings = 0
-                if !ok {
-                    self.setChoice(revertTo)
+                if ok {
+                    self.applied = sent
+                } else {
+                    self.again = false
+                    self.setChoice(self.applied)
                     if allowPrompt { self.error = "The fans weren't changed" }
                 }
+                if self.again {
+                    self.again = false
+                    self.apply(allowPrompt: allowPrompt)
+                    return
+                }
+                // Show the new target at once, and the fans picking up speed.
                 self.refresh()
+                for delay in [0.25, 0.6] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.refresh() }
+                }
             }
         }
     }

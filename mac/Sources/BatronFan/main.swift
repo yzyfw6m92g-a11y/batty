@@ -15,6 +15,8 @@ import Foundation
 // Mac gets too hot, or it is told to stop. There is only ever one keeper.
 
 let pidFile = "/var/run/batron-fan.pid"
+/// Which sensors this Mac has. Finding them takes about half a second, so it's done once per boot.
+let sensorCache = "/var/run/batron-fan.sensors"
 nonisolated(unsafe) var stopRequested: sig_atomic_t = 0
 
 func fail(_ message: String) -> Never {
@@ -31,11 +33,13 @@ func keeperPid() -> pid_t? {
     return pid
 }
 
-/// Stops a running keeper and waits for it to let go (it hands the fans back as it exits).
-func stopKeeper() {
+/// Stops a running keeper and waits for it to go. With `release` it hands the fans back to macOS
+/// as it exits; without, it just stops, leaving the fans as they are for whoever takes over (so a
+/// change of mode never drops the fans to automatic in between).
+func stopKeeper(release: Bool) {
     guard let pid = keeperPid(), pid != getpid() else { return }
-    kill(pid, SIGTERM)
-    for _ in 0..<40 where kill(pid, 0) == 0 { usleep(50_000) }
+    kill(pid, release ? SIGTERM : SIGUSR2)
+    for _ in 0..<400 where kill(pid, 0) == 0 { usleep(5_000) }
     if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
 }
 
@@ -68,6 +72,7 @@ if command == "version" {
 
 if command == "status" {
     guard let hardware = FanHardware() else { fail("no fans") }
+    hardware.sensorCache = sensorCache
     for fan in hardware.fans() {
         print("fan \(fan.index): \(Int(fan.rpm)) rpm (\(Int(fan.minimum))-\(Int(fan.maximum))), target \(Int(fan.target)), \(fan.forced ? "forced" : "auto")")
     }
@@ -79,17 +84,18 @@ if command == "status" {
 
 guard getuid() == 0 else { fail("batron-fan must run as root") }
 guard let hardware = FanHardware() else { fail("this Mac has no fans to control") }
+hardware.sensorCache = sensorCache
 
 switch command {
 case "auto":
     guard arguments.count == 1 else { fail("usage: batron-fan auto") }
-    stopKeeper()
+    stopKeeper(release: true)
     exit(hardware.releaseAll() ? 0 : 1)
 
 case "hold":
     guard arguments.count >= 3, let owner = pid_t(arguments[1]), owner > 1, kill(owner, 0) == 0 || errno == EPERM,
           let mode = FanMode(arguments: Array(arguments.dropFirst(2))), mode != .auto else { fail("bad arguments") }
-    stopKeeper()
+    stopKeeper(release: false)
     // Try it once here, so a refusal is reported to the app instead of lost in the background.
     var last: [Int: Double] = [:], smoothed: Double?
     guard apply(mode, hardware: hardware, last: &last, smoothed: &smoothed) else {
@@ -115,6 +121,10 @@ case "keep":
     // Told to stop (or the Mac is shutting down): the loop below sees the flag, hands the fans back
     // and exits. (A signal handler itself may do next to nothing safely; it also cuts the sleep short.)
     for sig in [SIGTERM, SIGINT, SIGHUP] { signal(sig) { _ in stopRequested = 1 } }
+    signal(SIGUSR2) { _ in stopRequested = 2 }   // a new mode is taking over: stop, but leave the fans
+    // A fixed speed only needs watching over; a sensor is followed every second.
+    let pause: UInt32
+    if case .sensor = mode { pause = 1 } else { pause = 2 }
     func finish() -> Never {
         hardware.releaseAll()
         if keeperPid() == getpid() { unlink(pidFile) }
@@ -123,6 +133,7 @@ case "keep":
     var last: [Int: Double] = [:], smoothed: Double?
     var failures = 0
     while true {
+        if stopRequested == 2 { exit(0) }
         if stopRequested != 0 { finish() }
         // The app that asked is gone (quit, crashed, updated): its wish goes with it.
         if kill(owner, 0) != 0 && errno == ESRCH { finish() }
@@ -136,7 +147,7 @@ case "keep":
             failures += 1
             if failures >= 5 { finish() }   // a sensor that stopped reading, or fans that stopped listening
         }
-        if stopRequested == 0 { sleep(3) }
+        if stopRequested == 0 { sleep(pause) }
     }
 
 default:

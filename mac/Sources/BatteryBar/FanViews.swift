@@ -95,7 +95,6 @@ struct FanCard: View {
             }
 
             chips(FanController.Choice.allCases, title: \.title, selected: { fans.choice == $0 }) { fans.select($0) }
-                .disabled(fans.isBusy)
 
             if fans.choice == .constant { constantControls }
             if fans.choice == .sensor { sensorControls }
@@ -143,12 +142,13 @@ struct FanCard: View {
         }
     }
 
-    /// One speed for every fan (each keeps to its own limits). Sent when the slider is let go.
+    /// One speed for every fan (each keeps to its own limits). Sent as the slider moves.
     private var constantControls: some View {
         HStack(spacing: 10) {
             Slider(value: $fans.rpm, in: fans.rpmRange, step: 50) { editing in
                 if !editing { fans.settingsChanged() }
             }
+            .onChange(of: fans.rpm) { _ in fans.settingsChanged() }
             .controlSize(.small)
             .tint(Theme.textPrimary)
             Text(verbatim: "\(Int(fans.rpm.rounded())) rpm")
@@ -197,6 +197,5 @@ struct FanCard: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(fans.isBusy)
     }
 }
