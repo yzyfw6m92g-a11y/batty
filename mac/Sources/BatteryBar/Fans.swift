@@ -44,6 +44,11 @@ final class FanController: ObservableObject {
     private var timer: Timer?
     private var watching = false
     private var wakeObserver: NSObjectProtocol?
+    /// Bumped whenever a change is sent, so a reading taken before or during it isn't judged as if
+    /// it came after (switching modes lets go of the fans for a moment).
+    private var generation = 0
+    private var lastApplied = Date.distantPast
+    private var unheldReadings = 0
     private let defaults = UserDefaults.standard
 
     init() {
@@ -121,6 +126,7 @@ final class FanController: ObservableObject {
 
     func refresh() {
         guard let hardware else { return }
+        let started = generation
         queue.async { [weak self] in
             let fans = hardware.fans()
             var temperatures: [FanSensor: Double] = [:]
@@ -132,9 +138,20 @@ final class FanController: ObservableObject {
                 if self.temperatures != temperatures { self.temperatures = temperatures }
                 if self.otherFanApp != other { self.otherFanApp = other }
                 // The helper let go (the Mac got too hot, or it was stopped): say so, don't pretend.
-                if self.choice != .auto, !self.isBusy, !fans.isEmpty, !fans.contains(where: \.forced) {
-                    self.setChoice(.auto)
-                    self.error = "The fans went back to automatic"
+                // Only on readings taken well after the last change, and twice in a row: one taken
+                // while modes were being switched shows the fans free for a moment.
+                let settled = started == self.generation && !self.isBusy && Date().timeIntervalSince(self.lastApplied) > 6
+                if self.choice != .auto, settled, !fans.isEmpty, !fans.contains(where: \.forced) {
+                    self.unheldReadings += 1
+                    if self.unheldReadings >= 2 {
+                        self.unheldReadings = 0
+                        self.setChoice(.auto)
+                        self.error = "The fans went back to automatic"
+                        // Make sure nothing of ours is left holding them.
+                        Task.detached { _ = PrivilegedHelper.runFan(["auto"], allowPrompt: false) }
+                    }
+                } else if settled || self.choice == .auto {
+                    self.unheldReadings = 0
                 }
             }
         }
@@ -156,7 +173,9 @@ final class FanController: ObservableObject {
         guard !isBusy else { return }
         let previous = choice
         let new: Choice = wanted == choice ? .auto : wanted
-        guard new != previous else { return }
+        // Auto while already on auto still means something when the fans are held (a keeper of ours
+        // left behind): let go of them.
+        guard new != previous || (new == .auto && fans.contains(where: \.forced)) else { return }
         setChoice(new)
         apply(allowPrompt: true, revertTo: previous)
     }
@@ -194,10 +213,14 @@ final class FanController: ObservableObject {
         let arguments = mode == .auto ? ["auto"] : ["hold", String(ProcessInfo.processInfo.processIdentifier)] + mode.arguments
         isBusy = true
         error = nil
+        generation += 1
         Task.detached {
             let ok = PrivilegedHelper.runFan(arguments, allowPrompt: allowPrompt)
             await MainActor.run {
                 self.isBusy = false
+                self.generation += 1
+                self.lastApplied = Date()
+                self.unheldReadings = 0
                 if !ok {
                     self.setChoice(revertTo)
                     if allowPrompt { self.error = "The fans weren't changed" }

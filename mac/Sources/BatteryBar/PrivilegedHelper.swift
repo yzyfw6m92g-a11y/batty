@@ -9,7 +9,7 @@ enum PrivilegedHelper {
     /// rule: anyone could swap it).
     static let fanHelper = "/usr/local/libexec/batron-fan"
     /// Raised whenever the helper's commands change, so an older installed copy is replaced.
-    static let fanHelperVersion = "1"
+    static let fanHelperVersion = "2"
 
     private static var bundledFanHelper: String? {
         Bundle.main.url(forAuxiliaryExecutable: "batron-fan")?.path
@@ -32,7 +32,12 @@ enum PrivilegedHelper {
     /// Runs the fan helper as root. Without a password when it's set up; otherwise (if allowed) one
     /// admin prompt that installs it and runs the command, so it's the last time macOS asks.
     static func runFan(_ arguments: [String], allowPrompt: Bool) -> Bool {
-        if fanHelperCurrent(), runWithoutPassword([fanHelper] + arguments) { return true }
+        if fanHelperCurrent() {
+            if runWithoutPassword([fanHelper] + arguments) { return true }
+            // Set up and allowed, but the command itself failed (the fans refused): asking for a
+            // password again wouldn't change that, so don't.
+            if runWithoutPassword([fanHelper, "version"]) { return false }
+        }
         guard allowPrompt, let setup = Bundle.main.path(forResource: "helper-setup", ofType: "sh"),
               let awake = Bundle.main.path(forResource: "awake", ofType: "sh"), let fan = bundledFanHelper else { return false }
         let script = "/bin/sh \"$0\" install \"$1\" \"$2\" \"$3\" >/dev/null 2>&1; shift 4; exec \"$@\""

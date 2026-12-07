@@ -62,7 +62,7 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 guard let command = arguments.first else { fail("usage: batron-fan auto | hold <pid> <mode…> | status") }
 
 if command == "version" {
-    print("1")   // PrivilegedHelper.fanHelperVersion: raise both when the commands change
+    print("2")   // PrivilegedHelper.fanHelperVersion: raise both when the commands change
     exit(0)
 }
 

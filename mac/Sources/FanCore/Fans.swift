@@ -138,7 +138,9 @@ public final class FanHardware {
                   let maximum = smc.read("F\(index)Mx")?.number, maximum > minimum, maximum > 0 else { return nil }
             return FanInfo(index: index, rpm: rpm, minimum: minimum, maximum: maximum,
                            target: smc.read("F\(index)Tg")?.number ?? rpm,
-                           forced: (smc.read("F\(index)Md")?.number ?? 0) >= 1)
+                           // 1 is manual. 0 is automatic, and 3 is macOS itself holding the fans off while the
+                           // Mac is cool: neither means a program has taken them.
+                           forced: smc.read("F\(index)Md")?.number == 1)
         }
     }
 
