@@ -21,12 +21,17 @@ public enum FanSensor: String, CaseIterable, Identifiable {
     /// The Mac's own surface sensors: what a lap or a palm feels. They move slowly (well under a
     /// degree a second), where the hottest processor core swings 5 or 6 degrees a second at idle.
     case enclosure = "case"
+    /// Not a temperature: the watts the Mac's body is turning into heat right now (everything it
+    /// draws, less the screen's backlight, which leaves through the lid). Heat shows up here
+    /// minutes before the case has warmed, so the fans can get ahead of it.
+    case power
     case processor, graphics, battery
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
         case .enclosure: return "Case"
+        case .power: return "Power"
         case .processor: return "Processor"
         case .graphics: return "Graphics"
         case .battery: return "Battery"
@@ -38,6 +43,7 @@ public enum FanSensor: String, CaseIterable, Identifiable {
     func matches(_ key: String, siliconKeys: Bool) -> Bool {
         switch self {
         case .enclosure: return key.hasPrefix("Ts")
+        case .power: return false   // read from the power keys, not a list of sensors
         case .processor: return siliconKeys ? key.hasPrefix("Tp") || key.hasPrefix("Te") : key.hasPrefix("TC")
         case .graphics: return siliconKeys ? key.hasPrefix("Tg") : key.hasPrefix("TG")
         case .battery: return key.hasPrefix("TB") && key.hasSuffix("T")
@@ -49,12 +55,38 @@ public extension FanSensor {
     /// A sensible range to start from: the fans at their slowest below the first, flat out at the second.
     var suggested: (start: Double, full: Double) {
         switch self {
-        case .enclosure: return (40, 50)
+        case .enclosure: return (44, 54)
+        case .power: return (10, 55)
         case .processor: return (55, 90)
         case .graphics: return (50, 85)
         case .battery: return (34, 45)
         }
     }
+
+    /// A short name, for a row of five.
+    var chip: String {
+        switch self {
+        case .enclosure: return "Case"
+        case .power: return "Power"
+        case .processor: return "CPU"
+        case .graphics: return "GPU"
+        case .battery: return "Battery"
+        }
+    }
+
+    /// What its readings and its range are counted in.
+    var unit: String { self == .power ? "W" : "°C" }
+
+    /// How far "too hot" / "too noisy" move the range.
+    var nudge: Double { self == .power ? 5 : 2 }
+
+    /// How long a reading is averaged over. Power jumps around far more than a case warms, and the
+    /// heat it makes takes a while to arrive anyway.
+    var averagingSeconds: Double { self == .power ? 40 : 15 }
+
+    /// Where the range may start and end.
+    var startRange: ClosedRange<Double> { self == .power ? 5...80 : 30...80 }
+    var fullRange: ClosedRange<Double> { self == .power ? 20...120 : 45...95 }
 }
 
 /// Sensor mode without the noise. A fan that follows a temperature directly changes pitch all the
@@ -64,24 +96,25 @@ public extension FanSensor {
 public struct SteadyCurve {
     /// The fans' speeds: step 0 is the slowest, `steps` the fastest.
     public static let steps = 5
-    static let averagingSeconds = 15.0
     static let upMargin = 0.6, downMargin = 0.75      // in steps, from the current one
     static let upDwell = 8.0, downDwell = 45.0        // seconds at a speed before leaving it
     static let settling = 12.0                        // at the start it may still find its place
 
-    public let start: Double, full: Double
+    public let start: Double, full: Double, averagingSeconds: Double
     public private(set) var level: Int?
     public private(set) var average: Double?
     private var began: Double?, lastReading: Double?, lastChange: Double?
 
-    public init(start: Double, full: Double) { self.start = start; self.full = full }
+    public init(start: Double, full: Double, averagingSeconds: Double = 15) {
+        self.start = start; self.full = full; self.averagingSeconds = max(1, averagingSeconds)
+    }
 
     /// Takes a reading (`now` in seconds, any clock that only goes forward) and returns the step to run at.
     public mutating func step(temperature: Double, now: Double) -> Int {
         let elapsed = lastReading.map { max(0, now - $0) } ?? 0
         lastReading = now
         if let average {
-            let weight = 1 - exp(-elapsed / Self.averagingSeconds)
+            let weight = 1 - exp(-elapsed / averagingSeconds)
             self.average = average + (temperature - average) * weight
         } else {
             average = temperature
@@ -146,7 +179,7 @@ public enum FanMode: Equatable {
             self = .constant(rpm: rpm)
         case ("sensor", 4):
             guard let sensor = FanSensor(rawValue: arguments[1]), let start = Double(arguments[2]), let full = Double(arguments[3]),
-                  FanRules.validCurve(start: start, full: full) else { return nil }
+                  FanRules.validCurve(sensor, start: start, full: full) else { return nil }
             self = .sensor(sensor, start: start, full: full)
         default: return nil
         }
@@ -156,14 +189,12 @@ public enum FanMode: Equatable {
 /// The arithmetic, apart from the hardware so it can be tested.
 public enum FanRules {
     /// Sensor mode's temperatures must make sense: a real range, not one that would let the Mac cook.
-    public static let startRange: ClosedRange<Double> = 30...80
-    public static let fullRange: ClosedRange<Double> = 45...95
     public static let minimumSpread = 10.0
     /// Above this the fans are handed back to macOS whatever was asked: it knows how to protect the Mac.
     public static let failsafeDegrees = 100.0
 
-    public static func validCurve(start: Double, full: Double) -> Bool {
-        startRange.contains(start) && fullRange.contains(full) && full - start >= minimumSpread
+    public static func validCurve(_ sensor: FanSensor, start: Double, full: Double) -> Bool {
+        sensor.startRange.contains(start) && sensor.fullRange.contains(full) && full - start >= minimumSpread
     }
 
     /// 0 (slowest) to 1 (fastest) for a temperature on a curve.
@@ -223,6 +254,7 @@ public final class FanHardware {
 
     /// The hottest sensor of a kind, in °C; nil when the Mac has none that read sensibly.
     public func temperature(_ sensor: FanSensor) -> Double? {
+        if sensor == .power { return bodyWatts() }
         if sensorKeys.isEmpty, let cached = cachedSensorKeys() { sensorKeys = cached }
         if sensorKeys.isEmpty {
             let temperatureKeys = smc.allKeys().filter { $0.hasPrefix("T") }
@@ -234,6 +266,13 @@ public final class FanHardware {
         }
         let readings = (sensorKeys[sensor] ?? []).compactMap { smc.read($0)?.number }.filter { $0 > 5 && $0 < 130 }
         return readings.max()
+    }
+
+    /// The watts the Mac's body is turning into heat: all it draws, less the screen's backlight.
+    private func bodyWatts() -> Double? {
+        guard let total = smc.read("PSTR")?.number, total > 0.5, total < 400 else { return nil }
+        let screen = smc.read("PDBR")?.number ?? 0
+        return screen > 0 && screen < total ? total - screen : total
     }
 
     private func cachedSensorKeys() -> [FanSensor: [String]]? {

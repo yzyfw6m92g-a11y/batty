@@ -468,6 +468,29 @@ enum PowerSelfTest {
         check(levels.first == 5 && levels.last == 0 && gaps.allSatisfy { $0 >= 45 }, "steady: cooling down steps back to the slowest, at least 45 s between changes (\(levels), \(gaps))")
         check(steady.temperature(forStep: 0) == 38 && steady.temperature(forStep: 5) == 48, "steady: the steps span the whole range")
 
+        // 19. Following power instead of a temperature: the same steady steps, in watts.
+        check(FanMode(arguments: ["sensor", "power", "10", "55"]) == .sensor(.power, start: 10, full: 55)
+              && FanMode(arguments: ["sensor", "power", "2", "300"]) == nil
+              && FanMode(arguments: ["sensor", "case", "10", "55"]) == nil, "power: watts have their own range, and a case can't be given one in watts")
+        // A build that comes and goes: 60 W for 5 s out of every 20, 20 W otherwise (30 W on average).
+        steady = SteadyCurve(start: 10, full: 55, averagingSeconds: FanSensor.power.averagingSeconds)
+        seen = []
+        for second in 0..<600 {
+            let level = steady.step(temperature: second % 20 < 5 ? 60 : 20, now: Double(second))
+            if second >= 200, seen.last != level { seen.append(level) }
+        }
+        check(seen == [2], "power: bursts of 60 W in a 30 W average leave the fans at one middle speed (\(seen))")
+        // Sustained heavy work: 20 W, then 55 W and it stays there.
+        steady = SteadyCurve(start: 10, full: 55, averagingSeconds: FanSensor.power.averagingSeconds)
+        for second in 0..<120 { _ = steady.step(temperature: 20, now: Double(second)) }
+        reached = 0
+        var top = 0
+        for second in 0..<240 {
+            top = steady.step(temperature: 55, now: 120 + Double(second))
+            if top >= 3, reached == 0 { reached = Double(second) }
+        }
+        check(reached >= 10 && reached <= 45 && top == 5, "power: sustained heavy work has the fans well up within 45 s (\(reached) s) and at full in the end")
+
         if live { runLive() }
         print(failures == 0 ? "\nall passed" : "\n\(failures) FAILED")
         return failures == 0 ? 0 : 1

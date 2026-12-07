@@ -12,7 +12,7 @@ struct FanButton: View {
         switch fans.choice {
         case .auto: return nil
         case .constant: return "\(Int((fans.rpm / 50).rounded() * 50))"
-        case .sensor: return fans.temperatures[fans.sensor].map { "\(Int($0.rounded()))°" } ?? "Sensor"
+        case .sensor: return fans.temperatures[fans.sensor].map { "\(Int($0.rounded()))\(fans.sensor == .power ? " W" : "°")" } ?? "Sensor"
         case .fullBlast: return "Max"
         }
     }
@@ -52,14 +52,15 @@ struct FanCard: View {
     }
 
     private var temperatures: String {
-        [FanSensor.enclosure, .processor].compactMap { sensor in
-            fans.temperatures[sensor].map { "\(Self.short(sensor)) \(Int($0.rounded()))°" }
+        [FanSensor.enclosure, fans.sensor == .power ? .power : .processor].compactMap { sensor in
+            fans.temperatures[sensor].map { sensor == .power ? "\(Int($0.rounded())) W" : "\(Self.short(sensor)) \(Int($0.rounded()))°" }
         }.joined(separator: " · ")
     }
 
     private static func short(_ sensor: FanSensor) -> String {
         switch sensor {
         case .enclosure: return "Case"
+        case .power: return "Power"
         case .processor: return "CPU"
         case .graphics: return "GPU"
         case .battery: return "Battery"
@@ -163,9 +164,9 @@ struct FanCard: View {
     /// Which sensor to follow, where the fans start speeding up, and where they reach full speed.
     private var sensorControls: some View {
         VStack(alignment: .leading, spacing: 8) {
-            chips(fans.sensors, title: \.title, selected: { fans.sensor == $0 }) { fans.follow($0) }
-            degreeRow("Speeds up from", value: $fans.startDegrees, range: FanRules.startRange)
-            degreeRow("Full speed at", value: $fans.fullDegrees, range: FanRules.fullRange)
+            chips(fans.sensors, title: \.chip, selected: { fans.sensor == $0 }) { fans.follow($0) }
+            degreeRow("Speeds up from", value: $fans.startDegrees, range: fans.sensor.startRange)
+            degreeRow("Full speed at", value: $fans.fullDegrees, range: fans.sensor.fullRange)
             // The same two numbers, without thinking in degrees: each click moves both by 2°.
             HStack(spacing: 6) {
                 nudgeButton("Too hot", symbol: "flame", help: "Cool more: the fans come in 2° earlier", cooler: true)
@@ -199,7 +200,7 @@ struct FanCard: View {
                 .foregroundColor(Theme.textSecondary)
             Spacer()
             stepButton("minus") { value.wrappedValue = max(range.lowerBound, value.wrappedValue - 5); fans.settingsChanged() }
-            Text(verbatim: "\(Int(value.wrappedValue.rounded()))°C")
+            Text(verbatim: "\(Int(value.wrappedValue.rounded()))\(fans.sensor == .power ? " W" : "°C")")
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundColor(Theme.textPrimary)

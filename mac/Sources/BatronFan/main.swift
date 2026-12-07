@@ -48,7 +48,7 @@ func apply(_ mode: FanMode, hardware: FanHardware, last: inout [Int: Double], cu
     if case .sensor(let sensor, let start, let full) = mode {
         guard let reading = hardware.temperature(sensor) else { return false }
         // Not the reading itself: a few fixed speeds, changed rarely (see SteadyCurve).
-        if curve == nil { curve = SteadyCurve(start: start, full: full) }
+        if curve == nil { curve = SteadyCurve(start: start, full: full, averagingSeconds: sensor.averagingSeconds) }
         let step = curve!.step(temperature: reading, now: ProcessInfo.processInfo.systemUptime)
         temperature = curve!.temperature(forStep: step)
     }
@@ -67,7 +67,7 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 guard let command = arguments.first else { fail("usage: batron-fan auto | hold <pid> <mode…> | status") }
 
 if command == "version" {
-    print("3")   // PrivilegedHelper.fanHelperVersion: raise both when the commands change
+    print("4")   // PrivilegedHelper.fanHelperVersion: raise both when the commands change
     exit(0)
 }
 
@@ -78,7 +78,7 @@ if command == "status" {
         print("fan \(fan.index): \(Int(fan.rpm)) rpm (\(Int(fan.minimum))-\(Int(fan.maximum))), target \(Int(fan.target)), \(fan.forced ? "forced" : "auto")")
     }
     for sensor in FanSensor.allCases {
-        print("\(sensor.rawValue): \(hardware.temperature(sensor).map { String(format: "%.0f °C", $0) } ?? "none")")
+        print("\(sensor.rawValue): \(hardware.temperature(sensor).map { String(format: "%.0f \(sensor == .power ? "W" : "°C")", $0) } ?? "none")")
     }
     exit(0)
 }

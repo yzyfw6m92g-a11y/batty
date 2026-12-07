@@ -66,7 +66,7 @@ final class FanController: ObservableObject {
         sensor = saved
         let start = defaults.object(forKey: "fan.start") as? Double ?? saved.suggested.start
         let full = defaults.object(forKey: "fan.full") as? Double ?? saved.suggested.full
-        let valid = FanRules.validCurve(start: start, full: full)
+        let valid = FanRules.validCurve(saved, start: start, full: full)
         startDegrees = valid ? start : saved.suggested.start
         fullDegrees = valid ? full : saved.suggested.full
     }
@@ -205,10 +205,10 @@ final class FanController: ObservableObject {
     /// "My lap is too hot" (cooler: the fans come in 2° earlier) or "too noisy" (2° later), without
     /// having to think in degrees. The whole range moves, so the fans' behaviour keeps its shape.
     func nudge(cooler: Bool) {
-        let step = cooler ? -2.0 : 2.0
-        let start = min(FanRules.startRange.upperBound, max(FanRules.startRange.lowerBound, startDegrees + step))
-        let full = min(FanRules.fullRange.upperBound, max(FanRules.fullRange.lowerBound, fullDegrees + step))
-        guard FanRules.validCurve(start: start, full: full), start != startDegrees || full != fullDegrees else { return }
+        let step = cooler ? -sensor.nudge : sensor.nudge
+        let start = min(sensor.startRange.upperBound, max(sensor.startRange.lowerBound, startDegrees + step))
+        let full = min(sensor.fullRange.upperBound, max(sensor.fullRange.lowerBound, fullDegrees + step))
+        guard FanRules.validCurve(sensor, start: start, full: full), start != startDegrees || full != fullDegrees else { return }
         startDegrees = start
         fullDegrees = full
         settingsChanged()
@@ -216,14 +216,14 @@ final class FanController: ObservableObject {
 
     /// Whether a nudge that way still has room.
     func canNudge(cooler: Bool) -> Bool {
-        let step = cooler ? -2.0 : 2.0
-        return FanRules.validCurve(start: startDegrees + step, full: fullDegrees + step)
+        let step = cooler ? -sensor.nudge : sensor.nudge
+        return FanRules.validCurve(sensor, start: startDegrees + step, full: fullDegrees + step)
     }
 
     /// The speed or the sensor settings changed: save them, and send them if that mode is on.
     func settingsChanged() {
         if fullDegrees - startDegrees < FanRules.minimumSpread {
-            fullDegrees = min(FanRules.fullRange.upperBound, startDegrees + FanRules.minimumSpread)
+            fullDegrees = min(sensor.fullRange.upperBound, startDegrees + FanRules.minimumSpread)
             startDegrees = min(startDegrees, fullDegrees - FanRules.minimumSpread)
         }
         defaults.set(rpm, forKey: "fan.rpm")

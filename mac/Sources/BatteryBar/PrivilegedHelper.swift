@@ -9,7 +9,7 @@ enum PrivilegedHelper {
     /// rule: anyone could swap it).
     static let fanHelper = "/usr/local/libexec/batron-fan"
     /// Raised whenever the helper's commands change, so an older installed copy is replaced.
-    static let fanHelperVersion = "3"
+    static let fanHelperVersion = "4"
 
     private static var bundledFanHelper: String? {
         Bundle.main.url(forAuxiliaryExecutable: "batron-fan")?.path

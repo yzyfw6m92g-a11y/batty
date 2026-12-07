@@ -27,8 +27,8 @@ the Windows system tray, and puts the same list on your Android home screen.
   the short-lived programs it runs, like a build's compilers) plus its share of the graphics
   chip's energy; the screen and the rest are listed separately.
 - **Fans (Mac).** A fan button next to Edit shows fan speeds and temperatures, and can hold the
-  fans at a constant speed, make them follow a temperature sensor (the case, processor,
-  graphics or battery) between two temperatures you choose, or run them at full blast. Following a
+  fans at a constant speed, make them follow a sensor (the case, processor, graphics or
+  battery temperature, or the watts the Mac is turning into heat) between two values you choose, or run them at full blast. Following a
   sensor is kept quiet on purpose: the temperature is averaged, and the fans move between a few
   fixed speeds and stay on one for a while, instead of changing pitch all the time. Changing fan speeds
   needs an administrator's password once. Batron gives the fans back to macOS when it quits, and
