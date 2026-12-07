@@ -193,9 +193,19 @@ final class BatteryStore: ObservableObject {
     private func reloadWidgetIfChanged() {
         // Everything the widget draws: names, levels, charging (with its watts, to the nearest 2 W)
         // and which phones are out of date.
-        let shown = ([mac].compactMap { $0 } + macAccessories + phones.flatMap(\.devices))
-            .map { "\($0.name)\($0.primaryPercent ?? -1)\($0.isCharging)\($0.isCharging ? Int(($0.watts ?? 0) / 2) : 0)" }
-            .joined(separator: "|") + phones.map { $0.isStale ? "s" : "f" }.joined()
+        // (Spelled out step by step: older Swift compilers give up on it as one expression.)
+        var drawn: [DeviceBattery] = []
+        if let mac { drawn.append(mac) }
+        drawn += macAccessories
+        for phone in phones { drawn += phone.devices }
+        var pieces: [String] = []
+        for device in drawn {
+            let percent: Int = device.primaryPercent ?? -1
+            let watts: Int = device.isCharging ? Int((device.watts ?? 0) / 2) : 0
+            pieces.append("\(device.name)\(percent)\(device.isCharging)\(watts)")
+        }
+        var shown: String = pieces.joined(separator: "|")
+        for phone in phones { shown += phone.isStale ? "s" : "f" }
         guard shown != widgetSignature else { return }
         widgetSignature = shown
         guard !widgetReloadPending else { return }   // the one already queued reads the latest

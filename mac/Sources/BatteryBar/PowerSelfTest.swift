@@ -86,7 +86,7 @@ enum PowerSelfTest {
         tracker = AppPowerTracker()
         tracker.ingest(reading(at: 0, joules: [1: 0]))
         tracker.ingest(reading(at: 100, joules: [1: 0.5 * 100]))          // 0.5 W for 100 s
-        tracker.ingest(reading(at: 110, joules: [1: 50 + 10 * 5]))        // then 5 W for 10 s
+        tracker.ingest(reading(at: 110, joules: [1: 100.0]))        // then 5 W for 10 s
         check(tracker.snapshot.heavy == nil, "a 10 s burst after calm is averaged out (0.9 W)")
 
         // 4. Recycled pid: its counter goes backwards, so the new process's energy is its own.
@@ -347,7 +347,7 @@ enum PowerSelfTest {
               "build: finished runs are priced like the tool's running ones (4 J/s), not like idle apps (2 W)")
         //     Next window with no compiler caught running: the tool's last rate is reused.
         tracker.ingest(reading(at: 120, joules: [1: 20, 10: 0], cpu: [1: 40, 10: 0.1],
-                               children: [10: 30 + 1 + 15], parents: [10: 9], extraGroups: [10: ninja]))
+                               children: [10: 46.0], parents: [10: 9], extraGroups: [10: ninja]))
         let ninjaTotal = (tracker.snapshot.apps.first { $0.name == "ninja" }?.watts ?? 0) * 120
         check(abs(ninjaTotal - (30 + 15) * 4.0) < 1, "build: with none running at the moment, its last rate is kept")
         //     With the chip's counters: what the build started is already priced at its own measured rate and
