@@ -248,6 +248,9 @@ struct BatteryPanelView: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundColor(Theme.textPrimary)
             Spacer()
+            if store.keyboardLight.available {
+                KeyboardLightButton(light: store.keyboardLight)
+            }
             if store.fans.available {
                 FanButton(fans: store.fans, open: fanOpen) {
                     withAnimation(.easeOut(duration: 0.15)) { fanOpen.toggle() }

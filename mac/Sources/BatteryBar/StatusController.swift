@@ -166,6 +166,7 @@ final class StatusController: NSObject {
         // Every open is a fresh read, and power is sampled faster while it's open.
         store.appPower.setWatching(true)
         store.fans.setWatching(true)
+        store.keyboardLight.refresh()   // it may have been changed with the keys since
         Task { await store.refresh() }
     }
 

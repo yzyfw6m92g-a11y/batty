@@ -491,6 +491,15 @@ enum PowerSelfTest {
         }
         check(reached >= 10 && reached <= 45 && top == 5, "power: sustained heavy work has the fans well up within 45 s (\(reached) s) and at full in the end")
 
+        // 20. The keyboard light button: off → lowest → brightest → off, and levels set elsewhere.
+        check(KeyboardLight.Level.off.next == .low && KeyboardLight.Level.low.next == .high && KeyboardLight.Level.high.next == .off,
+              "keyboard: one click at a time goes off, lowest, brightest, off")
+        check(KeyboardLight.Level.other.next == .off, "keyboard: a level set with the keys goes to off on the next click")
+        check(KeyboardLight.Level.low.brightness == 1.0 / 16 && KeyboardLight.Level.high.brightness == 1 && KeyboardLight.Level.off.brightness == 0,
+              "keyboard: lowest is one key step (1/16), brightest is full")
+        check(KeyboardLight.level(for: 0) == .off && KeyboardLight.level(for: 0.0625) == .low && KeyboardLight.level(for: 1) == .high
+              && KeyboardLight.level(for: 0.5) == .other && KeyboardLight.level(for: 0.125) == .other, "keyboard: what macOS reports is read back as the right level")
+
         if live { runLive() }
         print(failures == 0 ? "\nall passed" : "\n\(failures) FAILED")
         return failures == 0 ? 0 : 1

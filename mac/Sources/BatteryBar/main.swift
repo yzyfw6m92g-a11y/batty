@@ -95,6 +95,11 @@ func renderPreview(to path: String, live: Bool) async {
         if let flag = CommandLine.arguments.first(where: { $0.hasPrefix("--fan-mode=") }),
            let choice = FanController.Choice(rawValue: String(flag.dropFirst("--fan-mode=".count))) { store.fans.preview(choice) }
         store.fans.refresh()
+        switch CommandLine.arguments.first(where: { $0.hasPrefix("--keyboard=") }) {
+        case "--keyboard=low": store.keyboardLight.preview(.low)
+        case "--keyboard=high": store.keyboardLight.preview(.high)
+        default: store.keyboardLight.preview(.off)
+        }
         try? await Task.sleep(nanoseconds: 700_000_000)
         if CommandLine.arguments.contains("--expand-apps") { UserDefaults.standard.set(false, forKey: "appsCollapsed") }
     }

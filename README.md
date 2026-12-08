@@ -26,6 +26,9 @@ the Windows system tray, and puts the same list on your Android home screen.
   Apple silicon only: each app's figure is the processor energy macOS measures for it (including
   the short-lived programs it runs, like a build's compilers) plus its share of the graphics
   chip's energy; the screen and the rest are listed separately.
+- **Keyboard light (Mac).** A keyboard button next to the fan button cycles the built-in
+  keyboard's backlight: off, the lowest step, full. No password needed. macOS's own settings still
+  apply on top (the light still goes out after the idle time set in System Settings).
 - **Fans (Mac).** A fan button next to Edit shows fan speeds and temperatures, and can hold the
   fans at a constant speed, make them follow a sensor (the case, processor, graphics or
   battery temperature, or the watts the Mac is turning into heat) between two values you choose, or run them at full blast. Following a

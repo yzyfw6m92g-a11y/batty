@@ -23,7 +23,9 @@ final class BatteryStore: ObservableObject {
     var requestPhoneReports: (() -> Void)?
     let awake = AwakeController()
     let fans = FanController()
+    let keyboardLight = KeyboardLight()
     private var fansForward: AnyCancellable?
+    private var keyboardForward: AnyCancellable?
     private var awakeForward: AnyCancellable?
     /// Which apps are using the power (sampled in the background; see AppPower.swift).
     let appPower = AppPowerMonitor()
@@ -44,6 +46,7 @@ final class BatteryStore: ObservableObject {
         awakeForward = awake.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         appPowerForward = appPower.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         fansForward = fans.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        keyboardForward = keyboardLight.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
     /// The level the menu bar icon shows: the Mac's own battery, or (on a desktop Mac) the lowest
