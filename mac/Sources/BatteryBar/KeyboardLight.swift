@@ -141,13 +141,13 @@ private final class KeyboardBrightnessService: @unchecked Sendable {
 }
 
 /// The keyboard light button in the header, next to the fan. One click moves to the next level.
-/// A keyboard with three small rays above it, on the same dark circle as the other header buttons.
-/// Only the pieces light up, like the backlight itself: all dim when off; the keyboard lit at the
-/// lowest step; the keyboard and the rays lit at full.
+/// macOS's keyboard brightness mark: a flat line with short rays fanning up from it, on the same
+/// dark circle as the other header buttons. Only the strokes light up, like the backlight itself:
+/// all dim when off; the line lit at the lowest step; the line and the rays lit at full.
 struct KeyboardLightButton: View {
     @ObservedObject var light: KeyboardLight
 
-    private var keyboardColor: Color { light.level == .off ? Theme.textSecondary : Theme.textPrimary }
+    private var lineColor: Color { light.level == .off ? Theme.textSecondary : Theme.textPrimary }
     private var raysColor: Color {
         switch light.level {
         case .off: return Theme.textSecondary.opacity(0.6)
@@ -160,15 +160,9 @@ struct KeyboardLightButton: View {
         Button { light.cycle() } label: {
             ZStack {
                 Circle().fill(Theme.card)
-                VStack(spacing: 1.5) {
-                    KeyboardRays()
-                        .stroke(raysColor, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
-                        .frame(width: 11, height: 4)
-                    Image(systemName: "keyboard")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundColor(keyboardColor)
-                }
-                .offset(y: 0.5)
+                let stroke = StrokeStyle(lineWidth: 1.5, lineCap: .round)
+                LightRays().stroke(raysColor, style: stroke)
+                LightBase().stroke(lineColor, style: stroke)
             }
             .frame(width: 26, height: 26)
             .contentShape(Circle())
@@ -179,17 +173,34 @@ struct KeyboardLightButton: View {
     }
 }
 
-/// Three short rays fanning up from the keyboard: one straight up, one to each side.
-private struct KeyboardRays: Shape {
+/// Where the mark sits in its 26-point circle: the line a little below the middle, so line and
+/// rays together are centred.
+private enum LightMark {
+    static func centre(in rect: CGRect) -> CGPoint { CGPoint(x: rect.midX, y: rect.midY + rect.height * 0.15) }
+    static func unit(_ rect: CGRect) -> CGFloat { rect.width / 26 }
+}
+
+private struct LightBase: Shape {
     func path(in rect: CGRect) -> Path {
+        let c = LightMark.centre(in: rect), u = LightMark.unit(rect)
         var path = Path()
-        let midX = rect.midX
-        path.move(to: CGPoint(x: midX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: midX, y: rect.minY))
-        path.move(to: CGPoint(x: rect.minX + rect.width * 0.18, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.25))
-        path.move(to: CGPoint(x: rect.maxX - rect.width * 0.18, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + rect.height * 0.25))
+        path.move(to: CGPoint(x: c.x - 6.5 * u, y: c.y))
+        path.addLine(to: CGPoint(x: c.x + 6.5 * u, y: c.y))
+        return path
+    }
+}
+
+/// Five rays fanning out from the middle of the line, starting just above it.
+private struct LightRays: Shape {
+    func path(in rect: CGRect) -> Path {
+        let c = LightMark.centre(in: rect), u = LightMark.unit(rect)
+        var path = Path()
+        for degrees in [154.0, 122.0, 90.0, 58.0, 26.0] {
+            let angle = degrees * .pi / 180
+            let dx = cos(angle), dy = -sin(angle)
+            path.move(to: CGPoint(x: c.x + dx * 4.0 * u, y: c.y + dy * 4.0 * u))
+            path.addLine(to: CGPoint(x: c.x + dx * 6.9 * u, y: c.y + dy * 6.9 * u))
+        }
         return path
     }
 }
