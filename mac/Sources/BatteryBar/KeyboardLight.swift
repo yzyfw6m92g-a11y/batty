@@ -141,8 +141,9 @@ private final class KeyboardBrightnessService: @unchecked Sendable {
 }
 
 /// The keyboard light button in the header, next to the fan. One click moves to the next level.
-/// The same keyboard glyph throughout; its circle lights up like the backlight does: dark when off,
-/// dimly lit at the lowest step, bright at full.
+/// The glyph is the one macOS uses for keyboard brightness (the brightness keys, Control Center):
+/// rays rising over a line. Its circle lights up like the backlight does: dark when off, dimly lit
+/// at the lowest step, bright at full.
 struct KeyboardLightButton: View {
     @ObservedObject var light: KeyboardLight
 
@@ -156,8 +157,9 @@ struct KeyboardLightButton: View {
 
     var body: some View {
         Button { light.cycle() } label: {
-            Image(systemName: "keyboard")
-                .font(.system(size: 12, weight: .semibold))
+            Image(systemName: "light.max")
+                .font(.system(size: 13, weight: .semibold))
+                .offset(y: -0.5)   // the glyph's weight sits low: centre it by eye
                 .foregroundColor(light.level == .off ? Theme.textSecondary : Theme.background)
                 .frame(width: 26, height: 26)
                 .background(Circle().fill(fill))
