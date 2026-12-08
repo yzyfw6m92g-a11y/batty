@@ -141,31 +141,55 @@ private final class KeyboardBrightnessService: @unchecked Sendable {
 }
 
 /// The keyboard light button in the header, next to the fan. One click moves to the next level.
-/// The glyph is the one macOS uses for keyboard brightness (the brightness keys, Control Center):
-/// rays rising over a line. Its circle lights up like the backlight does: dark when off, dimly lit
-/// at the lowest step, bright at full.
+/// A keyboard with three small rays above it, on the same dark circle as the other header buttons.
+/// Only the pieces light up, like the backlight itself: all dim when off; the keyboard lit at the
+/// lowest step; the keyboard and the rays lit at full.
 struct KeyboardLightButton: View {
     @ObservedObject var light: KeyboardLight
 
-    private var fill: Color {
+    private var keyboardColor: Color { light.level == .off ? Theme.textSecondary : Theme.textPrimary }
+    private var raysColor: Color {
         switch light.level {
-        case .off: return Theme.card
-        case .low, .other: return Theme.textPrimary.opacity(0.42)
-        case .high: return Theme.textPrimary
+        case .off: return Theme.textSecondary.opacity(0.6)
+        case .low: return Theme.textSecondary
+        case .high, .other: return Theme.textPrimary
         }
     }
 
     var body: some View {
         Button { light.cycle() } label: {
-            Image(systemName: "light.max")
-                .font(.system(size: 13, weight: .semibold))
-                .offset(y: -0.5)   // the glyph's weight sits low: centre it by eye
-                .foregroundColor(light.level == .off ? Theme.textSecondary : Theme.background)
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(fill))
-                .contentShape(Circle())
+            ZStack {
+                Circle().fill(Theme.card)
+                VStack(spacing: 1.5) {
+                    KeyboardRays()
+                        .stroke(raysColor, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                        .frame(width: 11, height: 4)
+                    Image(systemName: "keyboard")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(keyboardColor)
+                }
+                .offset(y: 0.5)
+            }
+            .frame(width: 26, height: 26)
+            .contentShape(Circle())
+            .animation(.easeOut(duration: 0.15), value: light.level)
         }
         .buttonStyle(.plain)
         .help("Keyboard light: \(light.level.title). Click for \(light.level.next.title)")
+    }
+}
+
+/// Three short rays fanning up from the keyboard: one straight up, one to each side.
+private struct KeyboardRays: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let midX = rect.midX
+        path.move(to: CGPoint(x: midX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: midX, y: rect.minY))
+        path.move(to: CGPoint(x: rect.minX + rect.width * 0.18, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.25))
+        path.move(to: CGPoint(x: rect.maxX - rect.width * 0.18, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + rect.height * 0.25))
+        return path
     }
 }
