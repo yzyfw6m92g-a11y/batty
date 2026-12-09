@@ -190,16 +190,16 @@ private struct LightBase: Shape {
     }
 }
 
-/// Seven rays spread over the whole half circle above the line's middle, the outer two level with it.
+/// Five short rays spread evenly over the half circle above the line's middle, the outer two raised 25° off level.
 private struct LightRays: Shape {
     func path(in rect: CGRect) -> Path {
         let c = LightMark.centre(in: rect), u = LightMark.unit(rect)
         var path = Path()
-        for degrees in [180.0, 150.0, 120.0, 90.0, 60.0, 30.0, 0.0] {
+        for degrees in [155.0, 122.5, 90.0, 57.5, 25.0] {
             let angle = degrees * .pi / 180
             let dx = cos(angle), dy = -sin(angle)
-            path.move(to: CGPoint(x: c.x + dx * 5.4 * u, y: c.y + dy * 5.4 * u))
-            path.addLine(to: CGPoint(x: c.x + dx * 8.2 * u, y: c.y + dy * 8.2 * u))
+            path.move(to: CGPoint(x: c.x + dx * 6.4 * u, y: c.y + dy * 6.4 * u))
+            path.addLine(to: CGPoint(x: c.x + dx * 8.4 * u, y: c.y + dy * 8.4 * u))
         }
         return path
     }
