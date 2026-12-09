@@ -343,7 +343,7 @@ func (s *Store) TrayLevel() (percent int, charging bool, hasBattery bool, ok boo
 // Tooltip is the tray icon's hover text (Windows allows 127 characters).
 func (s *Store) Tooltip() string {
 	st := s.UIState()
-	lines := []string{"Batron"}
+	lines := []string{"Batrón"}
 	if st.Computer.HasBattery {
 		line := st.Computer.Name + " " + itoa(st.Computer.Percent) + "%"
 		if st.Computer.Watts != nil {

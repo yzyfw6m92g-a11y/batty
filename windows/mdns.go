@@ -23,7 +23,7 @@ func advertiseZeroconf(name string, port int) (stop func(), err error) {
 func instanceName(name string) string {
 	name = strings.TrimSpace(strings.ReplaceAll(name, ".", " "))
 	if name == "" {
-		name = "Batron"
+		name = "Batrón"
 	}
 	return truncate(name, 60)
 }

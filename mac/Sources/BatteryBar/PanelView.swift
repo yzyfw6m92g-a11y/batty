@@ -52,7 +52,7 @@ final class MoreMenu: NSObject {
         }
 
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: "Quit Batron", action: #selector(quit), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "Quit Batrón", action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
 
@@ -244,7 +244,7 @@ struct BatteryPanelView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("Batron")
+            Text("Batrón")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundColor(Theme.textPrimary)
             Spacer()
@@ -711,7 +711,7 @@ struct PhoneHint: View {
                 Text("Add your phone")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(Theme.textSecondary)
-                Text("Open Batron on Android · Wi‑Fi or Tailscale")
+                Text("Open Batrón on Android · Wi‑Fi or Tailscale")
                     .font(.system(size: 11))
                     .foregroundColor(Theme.textTertiary)
             }

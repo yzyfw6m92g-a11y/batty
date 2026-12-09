@@ -38,7 +38,7 @@ func newPanel(app *App, dataDir string) *Panel {
 		AutoFocus: true,
 		DataPath:  filepath.Join(dataDir, "WebView2"),
 		// 1×1 so the moment it's on screen before being restyled goes unnoticed.
-		WindowOptions: webview2.WindowOptions{Title: "Batron", Width: 1, Height: 1},
+		WindowOptions: webview2.WindowOptions{Title: "Batrón", Width: 1, Height: 1},
 	})
 	if w == nil {
 		return nil // no WebView2 runtime

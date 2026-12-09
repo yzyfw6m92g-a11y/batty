@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
-    <key>CFBundleDisplayName</key><string>Batron</string>
+    <key>CFBundleDisplayName</key><string>Batrón</string>
     <key>CFBundleExecutable</key><string>BatteryWidget</string>
     <key>CFBundleIdentifier</key><string>io.github.yzyfw6m92g-a11y.batty.widget</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>

@@ -347,7 +347,7 @@ private struct Empty: View {
     var body: some View {
         VStack(spacing: 6) {
             Image(systemName: "battery.75percent").font(.system(size: 18, weight: .light))
-            Text("Open Batron").font(.system(size: 11))
+            Text("Open Batrón").font(.system(size: 11))
         }
         .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

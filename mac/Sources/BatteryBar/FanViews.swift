@@ -38,7 +38,7 @@ struct FanButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help(on ? "Batron is running the fans. Click to change or go back to automatic" : "Fans: speed and control")
+        .help(on ? "Batrón is running the fans. Click to change or go back to automatic" : "Fans: speed and control")
     }
 }
 

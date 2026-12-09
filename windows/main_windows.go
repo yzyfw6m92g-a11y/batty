@@ -48,7 +48,7 @@ func main() {
 
 	if !runningFromInstall() && !hasArg("--portable") {
 		if err := install(); err != nil {
-			messageBox("Batron couldn't install itself:\n\n"+err.Error(), "Batron", 0x10)
+			messageBox("Batrón couldn't install itself:\n\n"+err.Error(), "Batrón", 0x10)
 		}
 		return
 	}
@@ -72,11 +72,11 @@ func main() {
 	app.Run(defaultPort, serverErr == nil)
 
 	if serverErr != nil {
-		go messageBox("Phones and tablets can't sync with this PC: another program is using port 47821.", "Batron", 0x30)
+		go messageBox("Phones and tablets can't sync with this PC: another program is using port 47821.", "Batrón", 0x30)
 	}
 	if panel == nil {
-		go messageBox("Batron needs the Microsoft Edge WebView2 Runtime to show its panel. "+
-			"Get it from microsoft.com/edge/webview2 — until then, right-click the tray icon for the menu.", "Batron", 0x40)
+		go messageBox("Batrón needs the Microsoft Edge WebView2 Runtime to show its panel. "+
+			"Get it from microsoft.com/edge/webview2 — until then, right-click the tray icon for the menu.", "Batrón", 0x40)
 		messageLoop()
 		return
 	}

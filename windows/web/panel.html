@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Batron</title>
+<title>Batrón</title>
 <style>
   :root {
     --bg: #0A0A0B; --card: #151516; --card-hover: #1B1B1D; --border: rgba(255,255,255,.06);
@@ -206,7 +206,7 @@ function draw() {
   let hiddenCount = S.bluetooth.filter(d => d.hidden).length;
   S.sections.forEach(s => hiddenCount += s.devices.filter(d => d.hidden).length);
 
-  let h = `<header><h1>Batron</h1>
+  let h = `<header><h1>Batrón</h1>
     <button class="pill ${editing ? "on" : ""}" id="edit" title="${editing ? "Finish editing" : "Rename, reorder or hide batteries"}">${editing ? "Done" : "Edit"}</button>
     <button class="round ${S.refreshing ? "spin" : ""}" id="refresh" title="Refresh now">${svg("refresh")}</button>
     <button class="round" id="moreBtn" title="Options">${svg("more")}</button></header>`;
@@ -261,7 +261,7 @@ function draw() {
 
   if (!S.sections.length && !editing) {
     h += `<div class="hintcard"><div class="glyph">${svg("phone")}</div><div><div class="t">Add your phone</div>
-          <div class="s">Open Batron on Android · same Wi‑Fi or Tailscale</div></div></div>`;
+          <div class="s">Open Batrón on Android · same Wi‑Fi or Tailscale</div></div></div>`;
   }
   if (!editing && hiddenCount) h += `<button class="more" id="showHidden">${hiddenCount} hidden &nbsp;·&nbsp; Show</button>`;
   h += `</div><footer><span>${S.refreshing || !S.lastRefresh ? "Checking…" : "Updated " + clock(S.lastRefresh)}</span><span>Auto every 15 min</span></footer>`;
@@ -281,8 +281,8 @@ function menuHTML() {
          : `<div class="item muted"><span class="check"></span>Tailscale is off · phones sync on the same Wi‑Fi</div>`}
     ${S.sections.length ? `<button data-menu="forget"><span class="check"></span>Forget phones</button>` : ""}
     <hr>
-    <div class="item muted"><span class="check"></span>Batron ${esc(S.version)}</div>
-    <button data-menu="quit"><span class="check"></span>Quit Batron</button>
+    <div class="item muted"><span class="check"></span>Batrón ${esc(S.version)}</div>
+    <button data-menu="quit"><span class="check"></span>Quit Batrón</button>
   </div>`;
 }
 

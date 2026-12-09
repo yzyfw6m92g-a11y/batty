@@ -145,9 +145,9 @@ func registerInstall() {
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, uninstallKey, registry.SET_VALUE)
 	if err == nil {
 		exe := installedExe()
-		_ = k.SetStringValue("DisplayName", "Batron")
+		_ = k.SetStringValue("DisplayName", "Batrón")
 		_ = k.SetStringValue("DisplayVersion", version)
-		_ = k.SetStringValue("Publisher", "Batron")
+		_ = k.SetStringValue("Publisher", "Batrón")
 		_ = k.SetStringValue("DisplayIcon", exe)
 		_ = k.SetStringValue("InstallLocation", installDir())
 		_ = k.SetStringValue("UninstallString", `"`+exe+`" --uninstall`)
@@ -189,7 +189,7 @@ func setAutostartPath(on bool, exe string) error {
 // uninstall removes everything install added, then the files themselves once this process
 // has exited (a running .exe can't delete itself).
 func uninstall() {
-	if messageBox("Remove Batron and its settings from this PC?", "Uninstall Batron", 0x24 /* MB_YESNO|MB_ICONQUESTION */) != 6 {
+	if messageBox("Remove Batrón and its settings from this PC?", "Uninstall Batrón", 0x24 /* MB_YESNO|MB_ICONQUESTION */) != 6 {
 		return
 	}
 	askRunningToQuit()
@@ -200,7 +200,7 @@ func uninstall() {
 	cmd := exec.Command("cmd.exe", "/c", "ping -n 3 127.0.0.1 >nul & rmdir /s /q \""+installDir()+"\"")
 	cmd.SysProcAttr = hiddenAttr()
 	_ = cmd.Start()
-	messageBox("Batron has been removed.", "Uninstall Batron", 0x40 /* MB_ICONINFORMATION */)
+	messageBox("Batrón has been removed.", "Uninstall Batrón", 0x40 /* MB_ICONINFORMATION */)
 }
 
 // MARK: - One copy at a time
