@@ -184,22 +184,22 @@ private struct LightBase: Shape {
     func path(in rect: CGRect) -> Path {
         let c = LightMark.centre(in: rect), u = LightMark.unit(rect)
         var path = Path()
-        path.move(to: CGPoint(x: c.x - 6.5 * u, y: c.y))
-        path.addLine(to: CGPoint(x: c.x + 6.5 * u, y: c.y))
+        path.move(to: CGPoint(x: c.x - 3.5 * u, y: c.y))
+        path.addLine(to: CGPoint(x: c.x + 3.5 * u, y: c.y))
         return path
     }
 }
 
-/// Five rays fanning out from the middle of the line, starting just above it.
+/// Seven rays spread over the whole half circle above the line's middle, the outer two level with it.
 private struct LightRays: Shape {
     func path(in rect: CGRect) -> Path {
         let c = LightMark.centre(in: rect), u = LightMark.unit(rect)
         var path = Path()
-        for degrees in [154.0, 122.0, 90.0, 58.0, 26.0] {
+        for degrees in [180.0, 150.0, 120.0, 90.0, 60.0, 30.0, 0.0] {
             let angle = degrees * .pi / 180
             let dx = cos(angle), dy = -sin(angle)
-            path.move(to: CGPoint(x: c.x + dx * 4.0 * u, y: c.y + dy * 4.0 * u))
-            path.addLine(to: CGPoint(x: c.x + dx * 6.9 * u, y: c.y + dy * 6.9 * u))
+            path.move(to: CGPoint(x: c.x + dx * 5.4 * u, y: c.y + dy * 5.4 * u))
+            path.addLine(to: CGPoint(x: c.x + dx * 8.2 * u, y: c.y + dy * 8.2 * u))
         }
         return path
     }
