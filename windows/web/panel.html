@@ -193,6 +193,7 @@ const I = {
   cup: '<path d="M2.5 5.5h9v3.5a4 4 0 0 1-4 4h-1a4 4 0 0 1-4-4Z"/><path d="M11.5 6.5h1a2 2 0 0 1 0 4h-1.2M5 1.5v2M8 1.5v2"/>',
   down: '<path d="m3 6 5 5 5-5"/>', right: '<path d="m6 3 5 5-5 5"/>', up: '<path d="m3 10 5-5 5 5"/>',
   grip: '<path d="M2 4.5h12M2 8h12M2 11.5h12"/>',
+  pin: '<path d="M6 1.5h4M7 1.5v4.2L4.5 8.5h7L9 5.7V1.5M8 8.5v6"/>',
   fan: '<circle cx="8" cy="8" r="1.3"/><path d="M8 6.7C8 3.5 9 1.5 10.5 2.2S11 6 8 6.7ZM9.3 8c3.2 0 5.2 1 4.5 2.5S10 11 9.3 8ZM8 9.3c0 3.2-1 5.2-2.5 4.5S5 10 8 9.3ZM6.7 8C3.5 8 1.5 7 2.2 5.5S6 5 6.7 8Z"/>',
 };
 const svg = (name, extra = "") => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" ${extra}>${I[name] || I.other}</svg>`;
@@ -256,6 +257,7 @@ function draw() {
 
   let h = `<header><h1>Batrón</h1>
     <button class="pill ${editing ? "on" : ""}" id="edit" title="${editing ? "Finish editing" : "Rename, reorder or hide batteries"}">${editing ? "Done" : "Edit"}</button>
+    <button class="round toggle ${S.pinned ? "on" : ""}" id="pin" title="${S.pinned ? "Pinned: stays open and on top · click to unpin" : "Pin: keep this open and on top"}">${svg("pin")}</button>
     <button class="round ${S.refreshing ? "spin" : ""}" id="refresh" title="Refresh now">${svg("refresh")}</button>
     <button class="round" id="moreBtn" title="Options">${svg("more")}</button></header>`;
   if (menuOpen) h += menuHTML();
@@ -367,10 +369,6 @@ function powerHTML(c, p) {
   const a = S.awake;
   const cpuSub = p.cpu ? join([p.cpuTemp, `${p.cpuUse}% busy`]) : "Can't be read on this PC";
   const gpuSub = p.gpu ? join([p.gpuTemp, p.gpuFan ? "fan " + p.gpuFan : ""]) || "Measured" : "Can't be read on this card";
-  const apps = p.topCPU.length
-    ? p.topCPU.map(x => `<div class="app"><div class="l"><span class="nm" title="${esc(x.name)}">${esc(x.name)}</span>
-        <span class="v">${esc(x.value)}</span></div>${barHTML(Math.max(4, x.share * 100), "")}</div>`).join("")
-    : `<div class="none">Nothing busy</div>`;
   const fans = p.fans.length
     ? p.fans.map(f => `<div class="app"><div class="l"><span class="nm">${esc(f.label)}</span><span class="v">${esc(f.value)}</span></div></div>`).join("")
     : `<div class="none">${esc(p.sensorHint || "No fans reported")}</div>`;
@@ -386,8 +384,6 @@ function powerHTML(c, p) {
         ${part("gpu", "GPU", gpuSub, p.gpu)}
         ${part("rest", "Rest of system", p.rest ? "Estimate · change in ⋯" : "Off · set it in ⋯", p.rest ? "≈ " + p.rest : "")}
       </div>
-      <div class="apps cooling"><div class="ptitle">Cooling</div>${fans}
-        ${p.fanTool ? `<button class="fansbtn" data-menu="fans" title="Open ${esc(p.fanTool)}">${svg("fan")}Fans</button>` : ""}</div>
     </div>
     <div class="pright">
       <div class="ptitle">Energy used</div>
@@ -395,7 +391,8 @@ function powerHTML(c, p) {
         <div class="tile"><span>Today</span><b>${esc(p.todayEnergy)}</b></div>
         <div class="tile"><span>This month</span><b>${esc(p.monthEnergy)}</b></div></div>
       <div class="spark">${sparkPath(p)}<div class="cap"><span>24 h</span><span>This boot: peak ${esc(p.peak)} · average ${esc(p.average)}</span><span>now</span></div></div>
-      <div class="apps"><div class="ptitle">Most CPU</div>${apps}</div>
+      <div class="apps cooling"><div class="ptitle">Cooling</div>${fans}
+        ${p.fanTool ? `<button class="fansbtn" data-menu="fans" title="Open ${esc(p.fanTool)}">${svg("fan")}Fans</button>` : ""}</div>
     </div></div>`;
 }
 
@@ -436,6 +433,7 @@ document.addEventListener("click", e => {
   if (!t) return;
   if (t.id === "edit") { editing = !editing; renaming = null; menuOpen = false; draw(); }
   else if (t.id === "refresh") { call("refresh"); }
+  else if (t.id === "pin") { call("pin"); }
   else if (t.id === "moreBtn") { menuOpen = !menuOpen; draw(); }
   else if (t.id === "showHidden") { editing = true; draw(); }
   else if (t.id === "btTitle" && !editing) { call("collapse", { collapsed: !S.bluetoothCollapsed }); }

@@ -8,36 +8,26 @@ import (
 	"time"
 )
 
-func TestAppName(t *testing.T) {
-	for in, want := range map[string]string{"chrome#3": "chrome", "Code.exe": "Code", "_Total": "", "Idle": "", " dwm ": "dwm"} {
-		if got := appName(in); got != want {
-			t.Errorf("appName(%q) = %q, want %q", in, got, want)
-		}
+func TestBuildReading(t *testing.T) {
+	r := buildReading(rawPower{CPUWatts: 100, CPUOK: true, GPUWatts: 80, GPUOK: true, CPUBusy: 124}, 50, time.Now())
+	if r.Total() != 230 || r.CPUPercent != 100 || r.Fans == nil {
+		t.Fatalf("%+v", r)
 	}
-}
-
-func TestBuildReadingGroupsCPU(t *testing.T) {
-	raw := rawPower{CPUWatts: 100, CPUOK: true, GPUWatts: 80, GPUOK: true,
-		CPUByApp: map[string]float64{"chrome": 3, "chrome#1": 1, "Game": 20, "Idle": 70, "_Total": 100}}
-	r := buildReading(raw, 50, time.Now())
-	if r.Total() != 230 {
-		t.Fatalf("total %v", r.Total())
-	}
-	if len(r.Apps) != 2 || r.Apps[0].Name != "Game" || r.Apps[1].CPU != 4 || r.CPUPercent != 24 {
-		t.Fatalf("apps %+v busy %v", r.Apps, r.CPUPercent)
+	if r := buildReading(rawPower{CPUWatts: 100, GPUWatts: 80}, 0, time.Now()); r.Total() != 0 {
+		t.Fatalf("unread watts counted: %v", r.Total())
 	}
 }
 
 func TestPowerUI(t *testing.T) {
 	temp := 61.6
-	r := buildReading(rawPower{CPUWatts: 60, CPUOK: true, CPUByApp: map[string]float64{"a": 10}, CPUTempC: &temp,
+	r := buildReading(rawPower{CPUWatts: 60, CPUOK: true, CPUBusy: 10, CPUTempC: &temp,
 		Fans: []Fan{{Label: "AIO Pump", RPM: 2760, Pump: true}}, SensorSource: "registry"}, 0, time.Now())
 	u := powerUI(r, nil, 26*time.Hour+5*time.Minute, "", time.Now())
 	if u.GPU != nil || u.Rest != nil || *u.CPU != "60 W" || u.Total != "60" || *u.CPUTemp != "62°C" {
 		t.Fatalf("%+v", u)
 	}
-	if u.TopCPU[0].Value != "10%" || u.Fans[0].Value != "2,760 RPM" || u.Uptime != "1d 2h" || u.SensorHint != "" {
-		t.Fatalf("%+v %+v %q", u.TopCPU, u.Fans, u.Uptime)
+	if u.CPUUse != 10 || u.Fans[0].Value != "2,760 RPM" || u.Uptime != "1d 2h" || u.SensorHint != "" {
+		t.Fatalf("%+v %q", u.Fans, u.Uptime)
 	}
 	if powerUI(buildReading(rawPower{}, 0, time.Now()), nil, 0, "", time.Now()).SensorHint == "" {
 		t.Fatal("no hint without HWiNFO")
@@ -140,5 +130,17 @@ func TestDesktopStatusUnchanged(t *testing.T) {
 	}
 	if b := string(s.StatusJSON()); strings.Contains(b, `"kind":"pc"`) {
 		t.Fatalf("desktop sent a battery: %s", b)
+	}
+}
+
+func TestPinRemembered(t *testing.T) {
+	dir := t.TempDir()
+	s := NewStore(dir)
+	s.TogglePin()
+	if !s.Pinned() || !s.UIState().Pinned {
+		t.Fatal("not pinned")
+	}
+	if !NewStore(dir).Pinned() {
+		t.Fatal("pin not remembered")
 	}
 }

@@ -6,7 +6,8 @@ package main
 //   - CPU package watts: the "Energy Meter" performance counters (RAPL, in milliwatts); the
 //     instance ending "_pkg" is the processor package ("_total" reads 0).
 //   - GPU watts: NVIDIA's NVML (nvml.dll, milliwatts), else nvidia-smi; none on other cards.
-//   - Each app's processor time: "\Process(*)\% Processor Time" ÷ logical processors.
+//   - How busy the processor is: "\Processor Information(_Total)\% Processor Utility" (one
+//     instance; per-process counters were dropped in 2.2.0).
 //   - GPU temperature and fan: NVML too.
 //   - CPU temperature and fans: HWiNFO's sensor sharing (see hwinfo_windows.go); no driver.
 // The counters are rates, so one query stays open and each Sample covers the time since the
@@ -51,7 +52,7 @@ type pdhItem struct {
 type pdhQuery struct {
 	handle   uintptr
 	energy   uintptr // 0 when the counter set isn't there
-	process  uintptr
+	busy     uintptr
 	addErrs  map[string]string
 	samples  int
 	logicals int
@@ -78,7 +79,10 @@ func openPDH() *pdhQuery {
 		return c
 	}
 	q.energy = add(`\Energy Meter(*)\Power`)
-	q.process = add(`\Process(*)\% Processor Time`)
+	q.busy = add(`\Processor Information(_Total)\% Processor Utility`)
+	if q.busy == 0 {
+		q.busy = add(`\Processor(_Total)\% Processor Time`)
+	}
 	procPdhCollectQueryData.Call(q.handle) // rates need a first collection to compare against
 	return q
 }
@@ -250,7 +254,7 @@ func newPowerSampler() powerSampler {
 }
 
 func (s *windowsPowerSampler) Sample() rawPower {
-	raw := rawPower{CPUByApp: map[string]float64{}}
+	raw := rawPower{}
 	s.q.collect()
 
 	energy := s.q.values(s.q.energy)
@@ -261,9 +265,8 @@ func (s *windowsPowerSampler) Sample() rawPower {
 		}
 	}
 
-	logicals := float64(s.q.logicals)
-	for name, pct := range s.q.values(s.q.process) {
-		raw.CPUByApp[name] += pct / logicals
+	for _, pct := range s.q.values(s.q.busy) {
+		raw.CPUBusy = clamp(pct, 0, 100)
 	}
 
 	raw.GPUWatts, raw.GPUOK = s.g.watts()
@@ -279,7 +282,6 @@ func (s *windowsPowerSampler) Sample() rawPower {
 	raw.Diag = map[string]any{
 		"logicalProcessors": s.q.logicals,
 		"energyInstances":   energyNames,
-		"processInstances":  len(raw.CPUByApp),
 		"gpuSource":         s.g.source,
 		"gpuError":          s.g.err,
 		"gpuNames":          s.g.names,

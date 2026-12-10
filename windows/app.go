@@ -93,6 +93,8 @@ func (a *App) Handle(action, payload string) string {
 		if p.List != "" {
 			a.store.SetOrder(p.List, p.Keys)
 		}
+	case "pin":
+		a.store.TogglePin()
 	case "collapse":
 		a.store.SetCollapsed(p.Collapsed)
 	case "awake":

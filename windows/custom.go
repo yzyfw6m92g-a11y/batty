@@ -18,6 +18,7 @@ type Customization struct {
 	Hidden    []string            `json:"hidden"`
 	Collapsed bool                `json:"bluetoothCollapsed"`
 	RestWatts *float64            `json:"restWatts,omitempty"` // desktops: the rest-of-system estimate
+	Pinned    bool                `json:"pinned,omitempty"`    // the panel stays open and on top
 	path      string
 }
 
@@ -225,6 +226,7 @@ type uiState struct {
 	Version     string      `json:"version"`
 	Power       *uiPower    `json:"power"` // desktops (no battery) only
 	Mac         *uiMac      `json:"mac"`   // the Mac's battery, when Batrón on a Mac answers
+	Pinned      bool        `json:"pinned"`
 	RestWatts   float64     `json:"restWatts"`
 }
 
@@ -280,6 +282,7 @@ func (s *Store) UIState() uiState {
 	}
 	st.Computer.Renamed = st.Computer.Name != name
 	st.Mac = macUI(s.mac, now)
+	st.Pinned = s.custom.Pinned
 	if !c.HasBattery && s.power != nil {
 		tool := ""
 		if s.fanTool != nil {
@@ -390,4 +393,19 @@ func (s *Store) Tooltip() string {
 		out += l
 	}
 	return out
+}
+
+// Pinned: the panel stays open (and on top) when another window is clicked.
+func (s *Store) Pinned() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.custom.Pinned
+}
+
+func (s *Store) TogglePin() {
+	s.mu.Lock()
+	s.custom.Pinned = !s.custom.Pinned
+	s.custom.save()
+	s.mu.Unlock()
+	s.changed()
 }

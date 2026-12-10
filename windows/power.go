@@ -2,15 +2,12 @@ package main
 
 // Desktop power: on a PC without a battery the panel's top card shows what the PC is drawing
 // (CPU and GPU measured, the rest of the system estimated), the energy used since it started,
-// today and this month, temperatures and fans, and the apps using the most CPU. Laptops keep the
-// battery card.
+// today and this month, temperatures and fans. Laptops keep the battery card.
 
 import (
 	"encoding/json"
 	"os"
-	"sort"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -24,13 +21,11 @@ type Fan struct {
 // rawPower is one sample from the platform. Temperatures and fans are nil/empty when they
 // can't be read.
 type rawPower struct {
-	CPUWatts float64 // processor package
-	CPUOK    bool
-	GPUWatts float64 // graphics card(s)
-	GPUOK    bool
-	// Each app's processor time as a share of the whole machine (0–100), keyed by the name
-	// Windows reports ("chrome", "chrome#1", …).
-	CPUByApp  map[string]float64
+	CPUWatts  float64 // processor package
+	CPUOK     bool
+	GPUWatts  float64 // graphics card(s)
+	GPUOK     bool
+	CPUBusy   float64 // percent of the whole processor
 	GPUTempC  *float64
 	GPUFanPct *float64
 	CPUTempC  *float64
@@ -39,12 +34,6 @@ type rawPower struct {
 	SensorSource string
 	// What the sample was read from, for --dump-readings.
 	Diag map[string]any
-}
-
-// AppUse is one app's share of the processor.
-type AppUse struct {
-	Name string  `json:"name"`
-	CPU  float64 `json:"cpuPercent"` // of the whole machine
 }
 
 // PowerReading is one sample, grouped and with the user's estimate added.
@@ -56,7 +45,6 @@ type PowerReading struct {
 	GPUOK      bool      `json:"gpuOK"`
 	RestWatts  float64   `json:"restWatts"` // the user's estimate for everything else
 	CPUPercent float64   `json:"cpuPercent"`
-	Apps       []AppUse  `json:"apps"` // busiest first
 	GPUTempC   *float64  `json:"gpuTempC"`
 	GPUFanPct  *float64  `json:"gpuFanPercent"`
 	CPUTempC   *float64  `json:"cpuTempC"`
@@ -67,11 +55,11 @@ type PowerReading struct {
 // Total is CPU + GPU + the rest-of-system estimate.
 func (r PowerReading) Total() float64 { return r.CPUWatts + r.GPUWatts + r.RestWatts }
 
-// buildReading groups the processor time by app (a name, any case, without "#2" or ".exe").
+// buildReading adds the user's estimate to a sample.
 func buildReading(raw rawPower, rest float64, at time.Time) PowerReading {
 	r := PowerReading{At: at, CPUWatts: raw.CPUWatts, CPUOK: raw.CPUOK, GPUWatts: raw.GPUWatts, GPUOK: raw.GPUOK,
-		RestWatts: rest, GPUTempC: raw.GPUTempC, GPUFanPct: raw.GPUFanPct, CPUTempC: raw.CPUTempC,
-		Fans: raw.Fans, Sensors: raw.SensorSource, Apps: []AppUse{}}
+		RestWatts: rest, CPUPercent: clamp(raw.CPUBusy, 0, 100), GPUTempC: raw.GPUTempC, GPUFanPct: raw.GPUFanPct,
+		CPUTempC: raw.CPUTempC, Fans: raw.Fans, Sensors: raw.SensorSource}
 	if !r.CPUOK {
 		r.CPUWatts = 0
 	}
@@ -81,49 +69,7 @@ func buildReading(raw rawPower, rest float64, at time.Time) PowerReading {
 	if r.Fans == nil {
 		r.Fans = []Fan{}
 	}
-	apps := map[string]*AppUse{}
-	var sum float64
-	for n, v := range raw.CPUByApp {
-		name := appName(n)
-		if name == "" || v <= 0 {
-			continue
-		}
-		k := strings.ToLower(name)
-		if apps[k] == nil {
-			apps[k] = &AppUse{Name: name}
-		}
-		apps[k].CPU += v
-		sum += v
-	}
-	r.CPUPercent = clamp(sum, 0, 100)
-	for _, a := range apps {
-		a.CPU = clamp(a.CPU, 0, 100)
-		r.Apps = append(r.Apps, *a)
-	}
-	sort.Slice(r.Apps, func(i, j int) bool {
-		if r.Apps[i].CPU != r.Apps[j].CPU {
-			return r.Apps[i].CPU > r.Apps[j].CPU
-		}
-		return r.Apps[i].Name < r.Apps[j].Name
-	})
 	return r
-}
-
-// appName turns a process name into the app's name: "chrome#3" → "chrome", "Code.exe" → "Code".
-// The counters' own "_Total" and "Idle" aren't apps.
-func appName(name string) string {
-	name = strings.TrimSpace(name)
-	if i := strings.IndexByte(name, '#'); i >= 0 {
-		name = name[:i]
-	}
-	if strings.HasSuffix(strings.ToLower(name), ".exe") {
-		name = name[:len(name)-4]
-	}
-	switch strings.ToLower(name) {
-	case "", "_total", "idle":
-		return ""
-	}
-	return name
 }
 
 func clamp(v, lo, hi float64) float64 {
@@ -160,12 +106,6 @@ func nextRest(current float64) float64 {
 
 // MARK: - What the panel draws
 
-type uiApp struct {
-	Name  string  `json:"name"`
-	Value string  `json:"value"`
-	Share float64 `json:"share"` // 0–1, for the bar
-}
-
 type uiFan struct {
 	Label string `json:"label"`
 	Value string `json:"value"` // "1,240 RPM"
@@ -199,11 +139,7 @@ type uiPower struct {
 	AverageW    string     `json:"average"` // this boot
 	Spark       []*float64 `json:"spark"`   // 10-minute average watts over the last 24 h, oldest first
 	SparkMax    float64    `json:"sparkMax"`
-
-	TopCPU []uiApp `json:"topCPU"`
 }
-
-const topApps = 5
 
 func wholeWatts(w float64) string {
 	if w < 9.95 {
@@ -255,7 +191,7 @@ func powerUI(r PowerReading, e *energyLog, uptime time.Duration, fanTool string,
 	total := r.Total()
 	u := &uiPower{Total: strconv.Itoa(int(total + 0.5)), CPUUse: int(r.CPUPercent + 0.5),
 		CPUTemp: degrees(r.CPUTempC), GPUTemp: degrees(r.GPUTempC), FanTool: fanTool,
-		Uptime: durationText(uptime), Fans: []uiFan{}, TopCPU: []uiApp{}, Spark: []*float64{}}
+		Uptime: durationText(uptime), Fans: []uiFan{}, Spark: []*float64{}}
 	if r.CPUOK {
 		t := wholeWatts(r.CPUWatts)
 		u.CPU = &t
@@ -280,17 +216,6 @@ func powerUI(r PowerReading, e *energyLog, uptime time.Duration, fanTool string,
 	}
 	if r.Sensors == "" {
 		u.SensorHint = "Start HWiNFO with sensor sharing on to see the CPU temperature and fans"
-	}
-
-	for _, a := range r.Apps {
-		if len(u.TopCPU) == topApps || a.CPU < 0.05 {
-			break
-		}
-		v := strconv.FormatFloat(a.CPU, 'f', 1, 64) + "%"
-		if a.CPU >= 9.95 {
-			v = strconv.Itoa(int(a.CPU+0.5)) + "%"
-		}
-		u.TopCPU = append(u.TopCPU, uiApp{Name: a.Name, Value: v, Share: a.CPU / r.Apps[0].CPU})
 	}
 
 	if e != nil {

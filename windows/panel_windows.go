@@ -26,7 +26,8 @@ type Panel struct {
 	heightCSS  int
 	closedAt   time.Time
 	originalWP uintptr
-	// keepOpen: losing focus doesn't close it (the self-test, where focus can't be had).
+	// keepOpen: losing focus doesn't close it (the self-test, where focus can't be had). Pinning
+	// in the panel does the same for the user.
 	keepOpen bool
 }
 
@@ -65,7 +66,7 @@ func (p *Panel) wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		p.Close()
 		return 0
 	case wmActivate:
-		if wp&0xFFFF == waInactive && !p.keepOpen {
+		if wp&0xFFFF == waInactive && !p.keepOpen && !p.app.store.Pinned() {
 			p.Close()
 		}
 	case wmDpiChanged:
