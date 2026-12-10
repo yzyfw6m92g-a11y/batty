@@ -85,9 +85,9 @@ func (ui *winUI) Update() {
 	}
 }
 
-func (ui *winUI) Resize(height int) {
+func (ui *winUI) Resize(width, height int) {
 	if ui.panel != nil {
-		ui.panel.w.Dispatch(func() { ui.panel.SetHeight(height) })
+		ui.panel.w.Dispatch(func() { ui.panel.SetSize(width, height) })
 	}
 }
 

@@ -22,6 +22,7 @@ type Panel struct {
 
 	mu         sync.Mutex
 	visible    bool
+	widthCSS   int
 	heightCSS  int
 	closedAt   time.Time
 	originalWP uintptr
@@ -43,7 +44,7 @@ func newPanel(app *App, dataDir string) *Panel {
 	if w == nil {
 		return nil // no WebView2 runtime
 	}
-	p := &Panel{app: app, w: w, hwnd: uintptr(w.Window()), heightCSS: 560}
+	p := &Panel{app: app, w: w, hwnd: uintptr(w.Window()), widthCSS: panelWidthCSS, heightCSS: 560}
 
 	setWindowLongPtr(p.hwnd, gwlStyle, wsPopup|wsClipChildren|wsClipSiblings)
 	setWindowLongPtr(p.hwnd, gwlExStyle, wsExToolWindow|wsExTopmost)
@@ -113,9 +114,13 @@ func (p *Panel) Close() {
 	}
 }
 
-// SetHeight follows the page's content height (CSS pixels).
-func (p *Panel) SetHeight(heightCSS int) {
+// SetSize follows the page's content size (CSS pixels): wider on a desktop, where the power
+// card has the top apps beside it.
+func (p *Panel) SetSize(widthCSS, heightCSS int) {
 	p.mu.Lock()
+	if widthCSS >= 300 && widthCSS <= 1000 {
+		p.widthCSS = widthCSS
+	}
 	p.heightCSS = heightCSS
 	visible := p.visible
 	p.mu.Unlock()
@@ -128,12 +133,12 @@ func (p *Panel) SetHeight(heightCSS int) {
 // top one, beside a side one.
 func (p *Panel) place() {
 	p.mu.Lock()
-	heightCSS := p.heightCSS
+	widthCSS, heightCSS := p.widthCSS, p.heightCSS
 	p.mu.Unlock()
 	scale := dpiScale(p.hwnd)
 	work, mon := workArea()
 	margin := int32(12 * scale)
-	w := int32(float64(panelWidthCSS) * scale)
+	w := int32(float64(widthCSS) * scale)
 	h := int32(float64(heightCSS) * scale)
 	if max := work.Bottom - work.Top - 2*margin; h > max {
 		h = max

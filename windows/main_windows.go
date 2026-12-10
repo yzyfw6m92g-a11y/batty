@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"time"
 	"unsafe"
@@ -44,6 +45,11 @@ func main() {
 		return
 	case hasArg("--selftest"):
 		os.Exit(selftest(argAfter("--selftest")))
+	case hasArg("--dump-readings"):
+		if err := dumpReadings(argAfter("--dump-readings"), loadCustomization(filepath.Join(dataDir(), "custom.json")).rest()); err != nil {
+			os.Exit(1)
+		}
+		return
 	}
 
 	if !runningFromInstall() && !hasArg("--portable") {

@@ -17,6 +17,7 @@ type Customization struct {
 	Orders    map[string][]string `json:"orders"`
 	Hidden    []string            `json:"hidden"`
 	Collapsed bool                `json:"bluetoothCollapsed"`
+	RestWatts *float64            `json:"restWatts,omitempty"` // desktops: the rest-of-system estimate
 	path      string
 }
 
@@ -222,6 +223,8 @@ type uiState struct {
 	TailscaleIP string      `json:"tailscaleIP"`
 	Autostart   bool        `json:"autostart"`
 	Version     string      `json:"version"`
+	Power       *uiPower    `json:"power"` // desktops (no battery) only
+	RestWatts   float64     `json:"restWatts"`
 }
 
 func wattsText(w float64) *string {
@@ -275,6 +278,11 @@ func (s *Store) UIState() uiState {
 		Sections:    []uiSection{},
 	}
 	st.Computer.Renamed = st.Computer.Name != name
+	if !c.HasBattery && s.power != nil {
+		st.Power = powerUI(*s.power)
+		st.Computer.Note = "Drawing now · CPU and GPU measured"
+	}
+	st.RestWatts = s.custom.rest()
 	if c.Charging {
 		st.Computer.Watts = wattsText(c.Watts)
 	}
@@ -350,6 +358,8 @@ func (s *Store) Tooltip() string {
 			line += " · " + *st.Computer.Watts
 		}
 		lines = append(lines, line)
+	} else if p := st.Power; p != nil {
+		lines = append(lines, st.Computer.Name+" ≈ "+p.Total+" W")
 	}
 	for _, sec := range st.Sections {
 		for _, d := range sec.Devices {

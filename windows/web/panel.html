@@ -16,6 +16,34 @@
   body { font: 13px/1.3 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; user-select: none; -webkit-user-select: none; cursor: default; }
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
   #panel { width: 340px; }
+  #panel.wide { width: 680px; }
+
+  /* Desktop (no battery): what the PC draws, and the apps behind it */
+  .hero.power { display: grid; grid-template-columns: 250px 1fr; gap: 20px; }
+  .pleft { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .pleft .big .n { font-size: 54px; }
+  .big .approx { font-size: 24px; font-weight: 600; color: var(--text2); margin-right: 4px; }
+  .split { display: flex; height: 5px; border-radius: 3px; overflow: hidden; background: var(--track); gap: 2px; }
+  .split i { display: block; height: 100%; }
+  .k-cpu { background: var(--text); } .k-gpu { background: var(--text2); } .k-rest { background: var(--text3); }
+  .parts { display: flex; flex-direction: column; gap: 9px; }
+  .part { display: flex; align-items: center; gap: 9px; }
+  .part .dot { width: 8px; height: 8px; border-radius: 4px; flex: none; }
+  .part .lbl { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .part .lbl b { font-weight: 500; }
+  .part .lbl span { font-size: 10.5px; color: var(--text3); }
+  .part .v { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .part .v.off { color: var(--text3); font-size: 12px; font-weight: 500; }
+  .pright { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; min-width: 0; border-left: 1px solid var(--border); padding-left: 20px; }
+  .apps { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+  .apps .t { font-size: 10.5px; font-weight: 600; color: var(--text3); letter-spacing: .8px; text-transform: uppercase; }
+  .app { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .app .l { display: flex; align-items: baseline; gap: 8px; }
+  .app .nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+  .app .v { font-size: 12px; font-weight: 600; color: var(--text2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .app .bar { height: 2px; }
+  .apps .none { font-size: 11px; color: var(--text3); }
+  .pnote { font-size: 10.5px; color: var(--text3); padding: 0 4px; margin-top: -10px; }
 
   header { display: flex; align-items: center; gap: 8px; padding: 14px 16px 12px; }
   header h1 { font-size: 15px; font-weight: 600; flex: 1; }
@@ -214,7 +242,9 @@ function draw() {
   h += `<div class="body ${editing ? "editing" : ""}">`;
   if (editing) h += `<p class="hint">Drag a battery to move it. Click a name to rename it, or the eye to hide it.</p>`;
 
-  // This PC
+  // This PC: a desktop shows what it draws; a laptop its battery
+  if (S.power) h += powerHTML(c, S.power);
+  else {
   h += `<div class="card hero"><div class="top"><div>${nameHTML(c)}<span class="note">${esc(c.note)}</span></div>
         ${c.energySaver ? '<span class="saver">Energy saver</span>' : ""}</div>`;
   if (c.hasBattery) {
@@ -224,11 +254,12 @@ function draw() {
           ${barHTML(c.percent, cls).replace('class="bar"', 'class="bar" style="height:5px"')}`;
   }
   h += `</div>`;
+  }
 
   // Stay Awake
   if (!editing) {
     const a = S.awake;
-    const modes = [["15m", "15m"], ["1h", "1h"], ["6h", "6h"], ["battery", "Battery"]];
+    const modes = [["15m", "15m"], ["1h", "1h"], ["6h", "6h"]].concat(c.hasBattery ? [["battery", "Battery"]] : []);
     h += `<div class="card awake ${a.on ? "on" : ""}"><div class="top"><div class="glyph ${a.on ? "on" : ""}">${svg("cup")}</div>
           <div class="text"><div class="title">Stay Awake</div><div class="note">${a.on ? "On · this PC won't go to sleep" : "Keeps this PC from going to sleep"}</div></div>
           ${a.on ? `<span class="left" id="left">${awakeLeft(a)}</span>` : ""}</div>
@@ -266,10 +297,33 @@ function draw() {
   if (!editing && hiddenCount) h += `<button class="more" id="showHidden">${hiddenCount} hidden &nbsp;·&nbsp; Show</button>`;
   h += `</div><footer><span>${S.refreshing || !S.lastRefresh ? "Checking…" : "Updated " + clock(S.lastRefresh)}</span><span>Auto every 15 min</span></footer>`;
 
+  root.classList.toggle("wide", !!S.power);
   root.innerHTML = h;
   const input = root.querySelector("input.rename");
   if (input && !focusedRename) { input.focus(); input.select(); }
   report();
+}
+
+function powerHTML(c, p) {
+  const pct = v => (Math.max(0, Math.min(1, v)) * 100).toFixed(1) + "%";
+  const part = (k, label, sub, value) => `<div class="part"><span class="dot k-${k}"></span>
+      <div class="lbl"><b>${label}</b><span>${sub}</span></div>
+      ${value ? `<span class="v">${esc(value)}</span>` : `<span class="v off">—</span>`}</div>`;
+  const list = (title, apps) => `<div class="apps"><div class="t">${title}</div>
+      ${apps.length ? apps.map(a => `<div class="app"><div class="l"><span class="nm" title="${esc(a.name)}">${esc(a.name)}</span>
+        <span class="v">${esc(a.value)}</span></div>${barHTML(Math.max(4, a.share * 100), "")}</div>`).join("")
+        : `<div class="none">Nothing busy</div>`}</div>`;
+  return `<div class="card hero power"><div class="pleft">
+      <div class="top"><div>${nameHTML(c)}<span class="note">${esc(c.note)}</span></div></div>
+      <div class="big"><span class="approx">≈</span><span class="n">${esc(p.total)}</span><span class="p">W</span></div>
+      <div class="split">${p.cpuShare ? `<i class="k-cpu" style="width:${pct(p.cpuShare)}"></i>` : ""}${p.gpuShare ? `<i class="k-gpu" style="width:${pct(p.gpuShare)}"></i>` : ""}${p.restShare ? `<i class="k-rest" style="width:${pct(p.restShare)}"></i>` : ""}</div>
+      <div class="parts">
+        ${part("cpu", "CPU", p.cpu ? `Measured · ${p.cpuUse}% busy` : "Can't be read on this PC", p.cpu)}
+        ${part("gpu", "GPU", p.gpu ? `Measured · ${p.gpuUse}% busy` : "Can't be read on this card", p.gpu)}
+        ${part("rest", "Rest of system", p.rest ? "Estimate · change in ⋯" : "Off · set it in ⋯", p.rest ? "≈ " + p.rest : "")}
+      </div></div>
+    <div class="pright">${list("Most power", p.topPower)}${list("Most CPU", p.topCPU)}</div></div>
+    <p class="pnote">≈ App watts are estimates: an app's share of the whole CPU × CPU watts, plus its share of the GPU × GPU watts. What's left is the chips idling.</p>`;
 }
 
 function menuHTML() {
@@ -279,6 +333,7 @@ function menuHTML() {
     <hr>
     ${ip ? `<button data-menu="copy"><span class="check"></span>Copy Tailscale address <span class="muted">${esc(ip)}</span></button>`
          : `<div class="item muted"><span class="check"></span>Tailscale is off · phones sync on the same Wi‑Fi</div>`}
+    ${S.power ? `<button data-menu="rest"><span class="check"></span>Rest of system <span class="muted">${S.restWatts ? "≈ " + S.restWatts + " W" : "off"} · click to change</span></button><hr>` : ""}
     ${S.sections.length ? `<button data-menu="forget"><span class="check"></span>Forget phones</button>` : ""}
     <hr>
     <div class="item muted"><span class="check"></span>Batrón ${esc(S.version)}</div>
@@ -294,10 +349,11 @@ function awakeLeft(a) {
   return h ? `${h}:${p(m)}:${p(sec)}` : `${m}:${p(sec)}`;
 }
 
-let lastHeight = 0;
+let lastHeight = 0, lastWidth = 0;
 function report() {
   const height = Math.ceil(document.getElementById("panel").getBoundingClientRect().height);
-  if (height !== lastHeight) { lastHeight = height; call("resize", { height }); }
+  const width = Math.ceil(document.getElementById("panel").getBoundingClientRect().width);
+  if (height !== lastHeight || width !== lastWidth) { lastHeight = height; lastWidth = width; call("resize", { width, height }); }
 }
 
 // ---- Events

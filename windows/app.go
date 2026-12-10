@@ -16,8 +16,8 @@ var panelHTML string
 
 // UI is the panel and tray icon (Windows), or nothing (the browser preview).
 type UI interface {
-	Update()           // something changed: redraw the panel and the tray icon
-	Resize(height int) // the panel's content height, in CSS pixels
+	Update()                  // something changed: redraw the panel and the tray icon
+	Resize(width, height int) // the panel's content size, in CSS pixels
 	ClosePanel()
 	Quit()
 }
@@ -76,6 +76,7 @@ func (a *App) Handle(action, payload string) string {
 		Collapsed bool     `json:"collapsed"`
 		Mode      string   `json:"mode"`
 		Item      string   `json:"item"`
+		Width     int      `json:"width"`
 		Height    int      `json:"height"`
 	}
 	_ = json.Unmarshal([]byte(payload), &p)
@@ -98,7 +99,7 @@ func (a *App) Handle(action, payload string) string {
 		a.store.awake.Select(p.Mode)
 	case "resize":
 		if a.ui != nil && p.Height > 0 {
-			a.ui.Resize(p.Height)
+			a.ui.Resize(p.Width, p.Height)
 		}
 	case "close":
 		if a.ui != nil {
@@ -119,6 +120,8 @@ func (a *App) menu(item string) {
 		if ip := a.store.UIState().TailscaleIP; ip != "" {
 			_ = copyToClipboard(ip)
 		}
+	case "rest":
+		a.store.CycleRest()
 	case "forget":
 		a.store.ForgetPhones()
 	case "quit":
@@ -133,6 +136,7 @@ func (a *App) menu(item string) {
 // announcement re-made when the PC moves to another network.
 func (a *App) Run(port int, advertiseOn bool) {
 	go a.store.Refresh()
+	go a.powerLoop()
 	go func() {
 		fast := time.NewTicker(20 * time.Second)
 		full := time.NewTicker(15 * time.Minute)

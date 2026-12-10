@@ -56,6 +56,7 @@ type Store struct {
 	lastRefresh time.Time
 	refreshing  bool
 	tailscaleIP string
+	power       *PowerReading // desktops: the latest power sample
 
 	awake *Awake
 

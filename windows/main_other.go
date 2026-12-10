@@ -18,16 +18,21 @@ import (
 
 type previewUI struct{}
 
-func (previewUI) Update()     {}
-func (previewUI) Resize(int)  {}
-func (previewUI) ClosePanel() {}
-func (previewUI) Quit()       { os.Exit(0) }
+func (previewUI) Update()         {}
+func (previewUI) Resize(int, int) {}
+func (previewUI) ClosePanel()     {}
+func (previewUI) Quit()           { os.Exit(0) }
 
 func main() {
 	port := flag.Int("port", 47899, "phone server port (47821 is the real one)")
 	ui := flag.Int("ui", 47830, "preview page port")
 	dir := flag.String("data", filepath.Join(os.TempDir(), "batron-preview"), "data folder")
+	desktop := flag.Bool("desktop", false, "preview a PC without a battery (the power card)")
+	flag.StringVar(&previewReadings, "readings", "", "with -desktop: a file from Batron.exe --dump-readings")
 	flag.Parse()
+	if *desktop {
+		sampleComputer = Computer{Name: "Studio Desktop", PluggedIn: true, MinutesLeft: -1, MinutesToFull: -1}
+	}
 
 	store := NewStore(*dir)
 	server := NewServer(store, *port)
