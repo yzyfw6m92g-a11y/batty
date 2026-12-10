@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/binary"
+	"math"
+	"strings"
 	"testing"
 	"time"
 )
@@ -13,38 +16,101 @@ func TestAppName(t *testing.T) {
 	}
 }
 
-func TestBuildReading(t *testing.T) {
+func TestBuildReadingGroupsCPU(t *testing.T) {
 	raw := rawPower{CPUWatts: 100, CPUOK: true, GPUWatts: 80, GPUOK: true,
-		CPUByApp: map[string]float64{"chrome": 3, "chrome#1": 1, "Game": 20, "Idle": 70, "_Total": 100},
-		GPUByApp: map[string]float64{"chrome.exe": 5, "Game.exe": 50}}
+		CPUByApp: map[string]float64{"chrome": 3, "chrome#1": 1, "Game": 20, "Idle": 70, "_Total": 100}}
 	r := buildReading(raw, 50, time.Now())
 	if r.Total() != 230 {
 		t.Fatalf("total %v", r.Total())
 	}
-	if len(r.Apps) != 2 || r.Apps[0].Name != "Game" {
-		t.Fatalf("apps %+v", r.Apps)
-	}
-	// Game: 20% of the CPU (20 W) + 50% of the GPU (40 W).
-	if w := r.Apps[0].Watts; w < 59.9 || w > 60.1 {
-		t.Errorf("game watts %v", w)
-	}
-	// chrome's processes add up: 4% CPU (4 W) + 5% GPU (4 W).
-	if a := r.Apps[1]; a.CPU != 4 || a.Watts < 7.9 || a.Watts > 8.1 {
-		t.Errorf("chrome %+v", a)
-	}
-	if r.CPUPercent != 24 || r.GPUPercent != 55 {
-		t.Errorf("busy %v %v", r.CPUPercent, r.GPUPercent)
+	if len(r.Apps) != 2 || r.Apps[0].Name != "Game" || r.Apps[1].CPU != 4 || r.CPUPercent != 24 {
+		t.Fatalf("apps %+v busy %v", r.Apps, r.CPUPercent)
 	}
 }
 
-func TestPowerUIWithoutGPU(t *testing.T) {
-	r := buildReading(rawPower{CPUWatts: 60, CPUOK: true, CPUByApp: map[string]float64{"a": 10}}, 0, time.Now())
-	u := powerUI(r)
-	if u.GPU != nil || u.Rest != nil || u.CPU == nil || *u.CPU != "60 W" || u.Total != "60" {
+func TestPowerUI(t *testing.T) {
+	temp := 61.6
+	r := buildReading(rawPower{CPUWatts: 60, CPUOK: true, CPUByApp: map[string]float64{"a": 10}, CPUTempC: &temp,
+		Fans: []Fan{{Label: "AIO Pump", RPM: 2760, Pump: true}}, SensorSource: "registry"}, 0, time.Now())
+	u := powerUI(r, nil, 26*time.Hour+5*time.Minute, "", time.Now())
+	if u.GPU != nil || u.Rest != nil || *u.CPU != "60 W" || u.Total != "60" || *u.CPUTemp != "62°C" {
 		t.Fatalf("%+v", u)
 	}
-	if len(u.TopPower) != 1 || u.TopPower[0].Value != "≈ 6.0 W" || u.TopCPU[0].Value != "10%" {
-		t.Fatalf("%+v %+v", u.TopPower, u.TopCPU)
+	if u.TopCPU[0].Value != "10%" || u.Fans[0].Value != "2,760 RPM" || u.Uptime != "1d 2h" || u.SensorHint != "" {
+		t.Fatalf("%+v %+v %q", u.TopCPU, u.Fans, u.Uptime)
+	}
+	if powerUI(buildReading(rawPower{}, 0, time.Now()), nil, 0, "", time.Now()).SensorHint == "" {
+		t.Fatal("no hint without HWiNFO")
+	}
+}
+
+func TestEnergyLog(t *testing.T) {
+	e := loadEnergy(t.TempDir())
+	boot := time.Date(2026, 12, 10, 8, 0, 0, 0, time.Local)
+	now := boot.Add(time.Hour)
+	// 1 hour at 200 W, sampled every 2 s.
+	for i := 0; i < 1800; i++ {
+		now = now.Add(2 * time.Second)
+		e.add(200, now, boot, 2*time.Second)
+	}
+	if math.Abs(e.BootWh-200) > 0.5 || math.Abs(e.DayWh-200) > 0.5 || e.BootPeakW != 200 {
+		t.Fatalf("wh %v day %v", e.BootWh, e.DayWh)
+	}
+	// Asleep for 8 hours: counted as one sample, not 8 hours.
+	now = now.Add(8 * time.Hour)
+	e.add(200, now, boot, 2*time.Second)
+	if e.BootWh > 201 {
+		t.Fatalf("sleep billed: %v", e.BootWh)
+	}
+	// A restart (new boot) clears this boot's total but not the day's.
+	e.add(100, now.Add(2*time.Second), now, 2*time.Second)
+	if e.BootWh > 0.1 || e.DayWh < 200 {
+		t.Fatalf("after reboot boot %v day %v", e.BootWh, e.DayWh)
+	}
+	spark, max := e.spark(now)
+	if len(spark) != slotCount || max < 199 || max > 201 {
+		t.Fatalf("spark max %v", max)
+	}
+	// Saved and read back.
+	e.save()
+	if back := loadEnergy(strings.TrimSuffix(e.path, "/energy.json")); back.DayWh != e.DayWh {
+		t.Fatalf("saved %v read %v", e.DayWh, back.DayWh)
+	}
+}
+
+func TestParseHWiNFO(t *testing.T) {
+	const sSize, rSize = 264, 316
+	sOff, rOff := 44, 44+sSize
+	mem := make([]byte, rOff+3*rSize)
+	copy(mem, "HWiS")
+	put := func(off, v int) { binary.LittleEndian.PutUint32(mem[off:], uint32(v)) }
+	put(20, sOff)
+	put(24, sSize)
+	put(28, 1)
+	put(32, rOff)
+	put(36, rSize)
+	put(40, 3)
+	copy(mem[sOff+8:], "ASUS ROG (Nuvoton)")
+	reading := func(i, kind int, label string, v float64) {
+		e := mem[rOff+i*rSize:]
+		binary.LittleEndian.PutUint32(e[0:], uint32(kind))
+		copy(e[12:], label)
+		binary.LittleEndian.PutUint64(e[284:], math.Float64bits(v))
+	}
+	reading(0, hwTemp, "CPU (Tctl/Tdie)", 63.4)
+	reading(1, hwFan, "Chassis Fan 1", 1180)
+	reading(2, hwFan, "AIO Pump", 2760)
+	rs, err := parseHWiNFO(mem)
+	if err != nil || len(rs) != 3 || rs[0].sensor != "ASUS ROG (Nuvoton)" {
+		t.Fatalf("%v %+v", err, rs)
+	}
+	s := pickSensors(append(rs, hwReading{label: "GPU Fan1", kind: hwFan, value: 900}, hwReading{label: "CPU_OPT", kind: hwFan}))
+	if s.cpuTemp == nil || *s.cpuTemp != 63.4 || len(s.fans) != 2 || s.fans[0].Label != "Chassis Fan 1" || !s.fans[1].Pump {
+		t.Fatalf("%+v %+v", s, s.fans)
+	}
+	copy(mem, "DEAD")
+	if _, err := parseHWiNFO(mem); err == nil {
+		t.Fatal("DEAD accepted")
 	}
 }
 
@@ -54,24 +120,25 @@ func TestNextRest(t *testing.T) {
 	}
 }
 
+func TestMacUI(t *testing.T) {
+	now := time.Now()
+	if macUI(&macBattery{Name: "M", Percent: 50, At: now.Add(-3 * time.Hour)}, now) != nil {
+		t.Fatal("old Mac shown")
+	}
+	if m := macUI(&macBattery{Name: "M", Percent: 15, At: now.Add(-20 * time.Minute)}, now); m == nil || !m.Stale || !m.Low {
+		t.Fatalf("%+v", m)
+	}
+}
+
 func TestDesktopStatusUnchanged(t *testing.T) {
 	// A desktop still sends no "pc" battery to the phones and the Mac.
 	s := NewStore(t.TempDir())
 	s.computer = Computer{Name: "Desk"}
 	s.SetPower(rawPower{CPUWatts: 50, CPUOK: true})
-	if st := s.UIState(); st.Power == nil {
+	if st := s.UIState(); st.Power == nil || st.Power.BootEnergy == "" {
 		t.Fatal("no power card")
 	}
-	if b := string(s.StatusJSON()); contains(b, `"kind":"pc"`) {
+	if b := string(s.StatusJSON()); strings.Contains(b, `"kind":"pc"`) {
 		t.Fatalf("desktop sent a battery: %s", b)
 	}
-}
-
-func contains(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
-	}
-	return false
 }

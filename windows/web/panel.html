@@ -18,8 +18,16 @@
   #panel { width: 340px; }
   #panel.wide { width: 680px; }
 
-  /* Desktop (no battery): what the PC draws, and the apps behind it */
-  .hero.power { display: grid; grid-template-columns: 250px 1fr; gap: 20px; }
+  /* Desktop (no battery): what the PC draws, energy, temperatures, fans, busiest apps */
+  .hero.power { display: grid; grid-template-columns: 250px 1fr; column-gap: 20px; row-gap: 14px; }
+  .phead { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 8px; }
+  .phead > div:first-child { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+  .chips { display: flex; align-items: center; gap: 6px; }
+  .chip { height: 26px; padding: 0 10px; border-radius: 13px; background: var(--glyph); display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+  .chip svg { width: 13px; height: 13px; color: var(--text2); }
+  .chip .pc { font-variant-numeric: tabular-nums; } .chip .pc.low { color: var(--low); } .chip .pc.stale { color: var(--text3); }
+  .chip .bolt { color: var(--charging); } .chip .bolt svg { color: var(--charging); width: 11px; height: 11px; }
+  .round.toggle { background: var(--glyph); } .round.toggle.on { background: var(--text); color: var(--bg); }
   .pleft { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .pleft .big .n { font-size: 54px; }
   .big .approx { font-size: 24px; font-weight: 600; color: var(--text2); margin-right: 4px; }
@@ -34,16 +42,27 @@
   .part .lbl span { font-size: 10.5px; color: var(--text3); }
   .part .v { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .part .v.off { color: var(--text3); font-size: 12px; font-weight: 500; }
-  .pright { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; min-width: 0; border-left: 1px solid var(--border); padding-left: 20px; }
-  .apps { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
-  .apps .t { font-size: 10.5px; font-weight: 600; color: var(--text3); letter-spacing: .8px; text-transform: uppercase; }
+  .pright { display: flex; flex-direction: column; gap: 14px; min-width: 0; border-left: 1px solid var(--border); padding-left: 20px; }
+  .ptitle { font-size: 10.5px; font-weight: 600; color: var(--text3); letter-spacing: .8px; text-transform: uppercase; }
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .tile { background: var(--glyph); border-radius: 8px; padding: 7px 9px; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .tile span { font-size: 10.5px; color: var(--text3); }
+  .tile b { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .spark { display: flex; flex-direction: column; gap: 4px; }
+  .spark svg { width: 100%; height: 40px; display: block; }
+  .spark .cap { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--text3); font-variant-numeric: tabular-nums; }
+  .pcols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .apps { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .app { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .app .l { display: flex; align-items: baseline; gap: 8px; }
   .app .nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
   .app .v { font-size: 12px; font-weight: 600; color: var(--text2); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .app .bar { height: 2px; }
-  .apps .none { font-size: 11px; color: var(--text3); }
-  .pnote { font-size: 10.5px; color: var(--text3); padding: 0 4px; margin-top: -10px; }
+  .cooling { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .apps .none { font-size: 11px; color: var(--text3); line-height: 1.4; }
+  .fansbtn { align-self: flex-start; height: 24px; padding: 0 10px; border-radius: 12px; background: var(--glyph); color: var(--text2); font-size: 11.5px; font-weight: 600; display: flex; align-items: center; gap: 5px; }
+  .fansbtn:hover { background: #2c2c2f; color: var(--text); }
+  .fansbtn svg { width: 12px; height: 12px; }
 
   header { display: flex; align-items: center; gap: 8px; padding: 14px 16px 12px; }
   header h1 { font-size: 15px; font-weight: 600; flex: 1; }
@@ -174,6 +193,7 @@ const I = {
   cup: '<path d="M2.5 5.5h9v3.5a4 4 0 0 1-4 4h-1a4 4 0 0 1-4-4Z"/><path d="M11.5 6.5h1a2 2 0 0 1 0 4h-1.2M5 1.5v2M8 1.5v2"/>',
   down: '<path d="m3 6 5 5 5-5"/>', right: '<path d="m6 3 5 5-5 5"/>', up: '<path d="m3 10 5-5 5 5"/>',
   grip: '<path d="M2 4.5h12M2 8h12M2 11.5h12"/>',
+  fan: '<circle cx="8" cy="8" r="1.3"/><path d="M8 6.7C8 3.5 9 1.5 10.5 2.2S11 6 8 6.7ZM9.3 8c3.2 0 5.2 1 4.5 2.5S10 11 9.3 8ZM8 9.3c0 3.2-1 5.2-2.5 4.5S5 10 8 9.3ZM6.7 8C3.5 8 1.5 7 2.2 5.5S6 5 6.7 8Z"/>',
 };
 const svg = (name, extra = "") => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" ${extra}>${I[name] || I.other}</svg>`;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -256,14 +276,22 @@ function draw() {
   h += `</div>`;
   }
 
-  // Stay Awake
-  if (!editing) {
+  // Stay Awake (a desktop has the small toggle in its card instead)
+  if (!editing && !S.power) {
     const a = S.awake;
     const modes = [["15m", "15m"], ["1h", "1h"], ["6h", "6h"]].concat(c.hasBattery ? [["battery", "Battery"]] : []);
     h += `<div class="card awake ${a.on ? "on" : ""}"><div class="top"><div class="glyph ${a.on ? "on" : ""}">${svg("cup")}</div>
           <div class="text"><div class="title">Stay Awake</div><div class="note">${a.on ? "On · this PC won't go to sleep" : "Keeps this PC from going to sleep"}</div></div>
           ${a.on ? `<span class="left" id="left">${awakeLeft(a)}</span>` : ""}</div>
           <div class="modes">${modes.map(([m, t]) => `<button data-mode="${m}" class="${a.on && a.mode === m ? "on" : ""}">${t}</button>`).join("")}</div></div>`;
+  }
+
+  // The Mac, on a laptop (a desktop shows it as a chip in its card)
+  if (S.mac && !S.power && !editing) {
+    const m = S.mac;
+    h += `<div class="section"><div class="stitle"><span class="t">Mac</span><span class="sp"></span>
+      <span class="tr ${m.stale ? "stale" : ""}">${m.stale ? "Not heard from lately" : esc(m.detail)}</span></div>
+      <div class="rows">${rowHTML(m, "mac", m.stale)}</div></div>`;
   }
 
   // Bluetooth
@@ -304,26 +332,71 @@ function draw() {
   report();
 }
 
+function sparkPath(p) {
+  // 144 ten-minute averages, oldest first; gaps (off/asleep) break the line.
+  const max = Math.max(p.sparkMax, 1), n = p.spark.length, pts = [];
+  let d = "", area = "", run = [];
+  const flush = () => {
+    if (!run.length) return;
+    if (run.length === 1) run.push([run[0][0] + 1.5, run[0][1]]); // a lone 10 minutes still shows
+    d += "M" + run.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join("L");
+    area += `M${run[0][0].toFixed(1)} 40L` + run.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join("L") + `L${run[run.length - 1][0].toFixed(1)} 40Z`;
+    run = [];
+  };
+  p.spark.forEach((w, i) => {
+    if (w == null) { flush(); return; }
+    run.push([i * 144 / Math.max(1, n - 1), 38 - (w / max) * 34]);
+  });
+  flush();
+  return `<svg viewBox="0 0 144 40" preserveAspectRatio="none"><path d="${area}" fill="rgba(244,244,240,.06)"/>
+    <path d="${d}" fill="none" stroke="var(--text2)" stroke-width="1.2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+}
+
+function macChip(m) {
+  if (!m) return "";
+  return `<span class="chip" title="${esc(m.name)}${m.detail ? " · " + esc(m.detail) : ""}${m.stale ? " · not heard from lately" : ""}">${svg("mac")}${esc(m.name)}
+    <span class="pc ${m.stale ? "stale" : m.low ? "low" : ""}">${m.percent}%</span>${m.charging ? `<span class="bolt">${svg("bolt")}</span>` : ""}</span>`;
+}
+
 function powerHTML(c, p) {
   const pct = v => (Math.max(0, Math.min(1, v)) * 100).toFixed(1) + "%";
   const part = (k, label, sub, value) => `<div class="part"><span class="dot k-${k}"></span>
       <div class="lbl"><b>${label}</b><span>${sub}</span></div>
       ${value ? `<span class="v">${esc(value)}</span>` : `<span class="v off">—</span>`}</div>`;
-  const list = (title, apps) => `<div class="apps"><div class="t">${title}</div>
-      ${apps.length ? apps.map(a => `<div class="app"><div class="l"><span class="nm" title="${esc(a.name)}">${esc(a.name)}</span>
-        <span class="v">${esc(a.value)}</span></div>${barHTML(Math.max(4, a.share * 100), "")}</div>`).join("")
-        : `<div class="none">Nothing busy</div>`}</div>`;
-  return `<div class="card hero power"><div class="pleft">
-      <div class="top"><div>${nameHTML(c)}<span class="note">${esc(c.note)}</span></div></div>
+  const join = a => a.filter(Boolean).join(" · ");
+  const a = S.awake;
+  const cpuSub = p.cpu ? join([p.cpuTemp, `${p.cpuUse}% busy`]) : "Can't be read on this PC";
+  const gpuSub = p.gpu ? join([p.gpuTemp, p.gpuFan ? "fan " + p.gpuFan : ""]) || "Measured" : "Can't be read on this card";
+  const apps = p.topCPU.length
+    ? p.topCPU.map(x => `<div class="app"><div class="l"><span class="nm" title="${esc(x.name)}">${esc(x.name)}</span>
+        <span class="v">${esc(x.value)}</span></div>${barHTML(Math.max(4, x.share * 100), "")}</div>`).join("")
+    : `<div class="none">Nothing busy</div>`;
+  const fans = p.fans.length
+    ? p.fans.map(f => `<div class="app"><div class="l"><span class="nm">${esc(f.label)}</span><span class="v">${esc(f.value)}</span></div></div>`).join("")
+    : `<div class="none">${esc(p.sensorHint || "No fans reported")}</div>`;
+  return `<div class="card hero power">
+    <div class="phead"><div>${nameHTML(c)}<span class="note">${esc(c.note)} · up ${esc(p.uptime)}</span></div>
+      <div class="chips">${macChip(S.mac)}
+        <button class="round toggle ${a.on ? "on" : ""}" data-mode="battery" title="${a.on ? "Staying awake · click to let this PC sleep" : "Keep this PC awake"}">${svg("cup")}</button></div></div>
+    <div class="pleft">
       <div class="big"><span class="approx">≈</span><span class="n">${esc(p.total)}</span><span class="p">W</span></div>
       <div class="split">${p.cpuShare ? `<i class="k-cpu" style="width:${pct(p.cpuShare)}"></i>` : ""}${p.gpuShare ? `<i class="k-gpu" style="width:${pct(p.gpuShare)}"></i>` : ""}${p.restShare ? `<i class="k-rest" style="width:${pct(p.restShare)}"></i>` : ""}</div>
       <div class="parts">
-        ${part("cpu", "CPU", p.cpu ? `Measured · ${p.cpuUse}% busy` : "Can't be read on this PC", p.cpu)}
-        ${part("gpu", "GPU", p.gpu ? `Measured · ${p.gpuUse}% busy` : "Can't be read on this card", p.gpu)}
+        ${part("cpu", "CPU", cpuSub, p.cpu)}
+        ${part("gpu", "GPU", gpuSub, p.gpu)}
         ${part("rest", "Rest of system", p.rest ? "Estimate · change in ⋯" : "Off · set it in ⋯", p.rest ? "≈ " + p.rest : "")}
-      </div></div>
-    <div class="pright">${list("Most power", p.topPower)}${list("Most CPU", p.topCPU)}</div></div>
-    <p class="pnote">≈ App watts are estimates: an app's share of the whole CPU × CPU watts, plus its share of the GPU × GPU watts. What's left is the chips idling.</p>`;
+      </div>
+      <div class="apps cooling"><div class="ptitle">Cooling</div>${fans}
+        ${p.fanTool ? `<button class="fansbtn" data-menu="fans" title="Open ${esc(p.fanTool)}">${svg("fan")}Fans</button>` : ""}</div>
+    </div>
+    <div class="pright">
+      <div class="ptitle">Energy used</div>
+      <div class="tiles"><div class="tile" title="Counted while Batrón is running"><span>This boot</span><b>${esc(p.bootEnergy)}</b></div>
+        <div class="tile"><span>Today</span><b>${esc(p.todayEnergy)}</b></div>
+        <div class="tile"><span>This month</span><b>${esc(p.monthEnergy)}</b></div></div>
+      <div class="spark">${sparkPath(p)}<div class="cap"><span>24 h</span><span>This boot: peak ${esc(p.peak)} · average ${esc(p.average)}</span><span>now</span></div></div>
+      <div class="apps"><div class="ptitle">Most CPU</div>${apps}</div>
+    </div></div>`;
 }
 
 function menuHTML() {

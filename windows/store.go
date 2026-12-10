@@ -57,6 +57,10 @@ type Store struct {
 	refreshing  bool
 	tailscaleIP string
 	power       *PowerReading // desktops: the latest power sample
+	energy      *energyLog    // desktops: energy since boot, today, this month
+	fanTool     *fanTool      // desktops: the fan app found (nil: none)
+	mac         *macBattery   // the Mac's battery, from Batrón on the Mac
+	macPoke     chan struct{}
 
 	awake *Awake
 
@@ -67,7 +71,7 @@ type Store struct {
 }
 
 func NewStore(dataDir string) *Store {
-	s := &Store{dataDir: dataDir}
+	s := &Store{dataDir: dataDir, macPoke: make(chan struct{}, 1)}
 	_ = os.MkdirAll(dataDir, 0o755)
 	s.loadPhones()
 	s.custom = loadCustomization(filepath.Join(dataDir, "custom.json"))
@@ -97,6 +101,26 @@ func (s *Store) RefreshFast() {
 	s.awake.CheckBattery(c)
 	if !same {
 		s.changed()
+	}
+}
+
+// RefreshForPanel is the panel opening: the phones are always asked for fresh numbers (cheap),
+// the Mac too, but the slow read (Bluetooth through WMI, a burst of WmiPrvSE work) only when
+// the last one is over 5 minutes old.
+func (s *Store) RefreshForPanel() {
+	select {
+	case s.macPoke <- struct{}{}:
+	default:
+	}
+	s.mu.Lock()
+	recent := !s.lastRefresh.IsZero() && time.Since(s.lastRefresh) < 5*time.Minute
+	s.mu.Unlock()
+	if !recent {
+		s.Refresh()
+		return
+	}
+	if f := s.wakePhones; f != nil {
+		f()
 	}
 }
 

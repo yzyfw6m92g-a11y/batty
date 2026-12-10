@@ -7,8 +7,8 @@ package main
 //     instance ending "_pkg" is the processor package ("_total" reads 0).
 //   - GPU watts: NVIDIA's NVML (nvml.dll, milliwatts), else nvidia-smi; none on other cards.
 //   - Each app's processor time: "\Process(*)\% Processor Time" ÷ logical processors.
-//   - Each app's GPU use: "\GPU Engine(*engtype_3D)\Utilization Percentage", whose instances
-//     carry "pid_<PID>_…"; the pid is mapped to its program name.
+//   - GPU temperature and fan: NVML too.
+//   - CPU temperature and fans: HWiNFO's sensor sharing (see hwinfo_windows.go); no driver.
 // The counters are rates, so one query stays open and each Sample covers the time since the
 // last one.
 
@@ -52,7 +52,6 @@ type pdhQuery struct {
 	handle   uintptr
 	energy   uintptr // 0 when the counter set isn't there
 	process  uintptr
-	gpu      uintptr
 	addErrs  map[string]string
 	samples  int
 	logicals int
@@ -80,7 +79,6 @@ func openPDH() *pdhQuery {
 	}
 	q.energy = add(`\Energy Meter(*)\Power`)
 	q.process = add(`\Process(*)\% Processor Time`)
-	q.gpu = add(`\GPU Engine(*engtype_3D)\Utilization Percentage`)
 	procPdhCollectQueryData.Call(q.handle) // rates need a first collection to compare against
 	return q
 }
@@ -217,6 +215,29 @@ func (g *gpuMeter) watts() (float64, bool) {
 	return 0, false
 }
 
+// temps reads the hottest card's temperature and its fan speed (percent), NVML only.
+func (g *gpuMeter) temps() (temp, fan *float64) {
+	if g.source != "nvml" {
+		return nil, nil
+	}
+	for _, h := range g.handles {
+		var t, f uint32
+		if r, _, _ := procNvmlGetTemperature.Call(h, 0 /* NVML_TEMPERATURE_GPU */, uintptr(unsafe.Pointer(&t))); r == 0 {
+			if v := float64(t); temp == nil || v > *temp {
+				temp = &v
+			}
+		}
+		if procNvmlGetFanSpeed.Find() == nil {
+			if r, _, _ := procNvmlGetFanSpeed.Call(h, uintptr(unsafe.Pointer(&f))); r == 0 {
+				if v := float64(f); fan == nil || v > *fan {
+					fan = &v
+				}
+			}
+		}
+	}
+	return temp, fan
+}
+
 // MARK: - Sampler
 
 type windowsPowerSampler struct {
@@ -229,7 +250,7 @@ func newPowerSampler() powerSampler {
 }
 
 func (s *windowsPowerSampler) Sample() rawPower {
-	raw := rawPower{CPUByApp: map[string]float64{}, GPUByApp: map[string]float64{}}
+	raw := rawPower{CPUByApp: map[string]float64{}}
 	s.q.collect()
 
 	energy := s.q.values(s.q.energy)
@@ -245,23 +266,11 @@ func (s *windowsPowerSampler) Sample() rawPower {
 		raw.CPUByApp[name] += pct / logicals
 	}
 
-	gpu := s.q.values(s.q.gpu)
-	if len(gpu) > 0 {
-		names := processNames()
-		for inst, pct := range gpu {
-			pid := pidOf(inst)
-			if pid == 0 || pct <= 0 {
-				continue
-			}
-			name := names[pid]
-			if name == "" {
-				name = "pid " + strconv.Itoa(int(pid))
-			}
-			raw.GPUByApp[name] += pct
-		}
-	}
-
 	raw.GPUWatts, raw.GPUOK = s.g.watts()
+	raw.GPUTempC, raw.GPUFanPct = s.g.temps()
+
+	sensors := readHWiNFO()
+	raw.CPUTempC, raw.Fans, raw.SensorSource = sensors.cpuTemp, sensors.fans, sensors.source
 
 	energyNames := make([]string, 0, len(energy))
 	for n, v := range energy {
@@ -271,44 +280,16 @@ func (s *windowsPowerSampler) Sample() rawPower {
 		"logicalProcessors": s.q.logicals,
 		"energyInstances":   energyNames,
 		"processInstances":  len(raw.CPUByApp),
-		"gpuEngineCount":    len(gpu),
 		"gpuSource":         s.g.source,
 		"gpuError":          s.g.err,
 		"gpuNames":          s.g.names,
 		"counterErrors":     s.q.addErrs,
+		"hwinfo":            sensors.diag,
 	}
 	return raw
 }
 
-// pidOf reads the pid out of a GPU engine instance: "pid_1234_luid_0x…_engtype_3D".
-func pidOf(instance string) uint32 {
-	i := strings.Index(instance, "pid_")
-	if i < 0 {
-		return 0
-	}
-	rest := instance[i+4:]
-	if j := strings.IndexByte(rest, '_'); j >= 0 {
-		rest = rest[:j]
-	}
-	n, err := strconv.ParseUint(rest, 10, 32)
-	if err != nil {
-		return 0
-	}
-	return uint32(n)
-}
-
-// processNames maps each running pid to its program name ("chrome.exe").
-func processNames() map[uint32]string {
-	out := map[uint32]string{}
-	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		return out
-	}
-	defer windows.CloseHandle(snap)
-	var e windows.ProcessEntry32
-	e.Size = uint32(unsafe.Sizeof(e))
-	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
-		out[e.ProcessID] = windows.UTF16ToString(e.ExeFile[:])
-	}
-	return out
-}
+var (
+	procNvmlGetTemperature = nvml.NewProc("nvmlDeviceGetTemperature")
+	procNvmlGetFanSpeed    = nvml.NewProc("nvmlDeviceGetFanSpeed")
+)

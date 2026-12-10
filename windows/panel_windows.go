@@ -97,7 +97,7 @@ func (p *Panel) Open() {
 	procSetWindowPos.Call(p.hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpShowWindow)
 	procSetForegroundWindow.Call(p.hwnd)
 	// Opening the panel asks the phones for fresh numbers, like on the Mac.
-	go p.app.store.Refresh()
+	go p.app.store.RefreshForPanel()
 }
 
 func (p *Panel) Close() {

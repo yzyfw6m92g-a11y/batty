@@ -122,6 +122,8 @@ func (a *App) menu(item string) {
 		}
 	case "rest":
 		a.store.CycleRest()
+	case "fans":
+		go a.store.OpenFanTool()
 	case "forget":
 		a.store.ForgetPhones()
 	case "quit":
@@ -137,6 +139,7 @@ func (a *App) menu(item string) {
 func (a *App) Run(port int, advertiseOn bool) {
 	go a.store.Refresh()
 	go a.powerLoop()
+	go a.macLoop()
 	go func() {
 		fast := time.NewTicker(20 * time.Second)
 		full := time.NewTicker(15 * time.Minute)

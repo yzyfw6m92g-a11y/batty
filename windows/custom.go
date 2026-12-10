@@ -224,6 +224,7 @@ type uiState struct {
 	Autostart   bool        `json:"autostart"`
 	Version     string      `json:"version"`
 	Power       *uiPower    `json:"power"` // desktops (no battery) only
+	Mac         *uiMac      `json:"mac"`   // the Mac's battery, when Batrón on a Mac answers
 	RestWatts   float64     `json:"restWatts"`
 }
 
@@ -278,9 +279,14 @@ func (s *Store) UIState() uiState {
 		Sections:    []uiSection{},
 	}
 	st.Computer.Renamed = st.Computer.Name != name
+	st.Mac = macUI(s.mac, now)
 	if !c.HasBattery && s.power != nil {
-		st.Power = powerUI(*s.power)
-		st.Computer.Note = "Drawing now · CPU and GPU measured"
+		tool := ""
+		if s.fanTool != nil {
+			tool = s.fanTool.Name
+		}
+		st.Power = powerUI(*s.power, s.energy, now.Sub(bootTime()), tool, now)
+		st.Computer.Note = "Drawing now"
 	}
 	st.RestWatts = s.custom.rest()
 	if c.Charging {

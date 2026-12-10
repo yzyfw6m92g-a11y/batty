@@ -46,7 +46,7 @@ func main() {
 	case hasArg("--selftest"):
 		os.Exit(selftest(argAfter("--selftest")))
 	case hasArg("--dump-readings"):
-		if err := dumpReadings(argAfter("--dump-readings"), loadCustomization(filepath.Join(dataDir(), "custom.json")).rest()); err != nil {
+		if err := dumpReadings(argAfter("--dump-readings"), dataDir(), loadCustomization(filepath.Join(dataDir(), "custom.json")).rest()); err != nil {
 			os.Exit(1)
 		}
 		return

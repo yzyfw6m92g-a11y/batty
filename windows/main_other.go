@@ -29,6 +29,7 @@ func main() {
 	dir := flag.String("data", filepath.Join(os.TempDir(), "batron-preview"), "data folder")
 	desktop := flag.Bool("desktop", false, "preview a PC without a battery (the power card)")
 	flag.StringVar(&previewReadings, "readings", "", "with -desktop: a file from Batron.exe --dump-readings")
+	macAddr := flag.String("mac", "", "read the Mac's battery from this address (host:port) instead of searching")
 	flag.Parse()
 	if *desktop {
 		sampleComputer = Computer{Name: "Studio Desktop", PluggedIn: true, MinutesLeft: -1, MinutesToFull: -1}
@@ -42,6 +43,11 @@ func main() {
 	app := NewApp(store, server)
 	app.ui = previewUI{}
 	app.Run(*port, false)
+	if *macAddr != "" {
+		if m := macFrom(*macAddr); m != nil {
+			store.SetMac(m)
+		}
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
