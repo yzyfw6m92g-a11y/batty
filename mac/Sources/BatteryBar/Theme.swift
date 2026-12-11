@@ -10,7 +10,7 @@ enum Theme {
 
     static let textPrimary = Color(hex: 0xF4F4F0)      // warm off-white, the numbers
     static let textSecondary = Color(hex: 0x8E8E93)
-    static let textTertiary = Color(hex: 0x58585C)
+    static let textTertiary = Color(hex: 0x6B6B70)      // the quietest text: still readable at 10.5 pt
 
     static let low = Color(hex: 0xFF453A)
     static let charging = Color(hex: 0x32D74B)

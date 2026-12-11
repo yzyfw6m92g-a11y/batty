@@ -216,7 +216,8 @@ struct PowerByAppSection: View {
                 }
             }
             Text(footnote)
-                .font(.system(size: 10))
+                .font(.system(size: 10.5))
+                .lineSpacing(1.5)
                 .foregroundColor(Theme.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }

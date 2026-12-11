@@ -68,10 +68,26 @@ struct EnergyLog: Codable, Equatable {
         slots.removeAll { $0.t < cutoff }
     }
 
-    /// Energy in the slots that started within the last `seconds`, and how many seconds were counted.
+    /// Energy used in the last `seconds`, and how many of those seconds were counted. A slot that
+    /// straddles the start of the stretch counts for the part of it inside, so "the last hour" is
+    /// the last 60 minutes, not the last few whole slots.
     func used(lastSeconds seconds: Int64, now: Date) -> (wh: Double, seconds: Double) {
-        let from = Int64(now.timeIntervalSince1970) / Self.slotSeconds * Self.slotSeconds - seconds + Self.slotSeconds
-        return slots.filter { $0.t >= from }.reduce((0, 0)) { ($0.0 + $1.wh, $0.1 + $1.s) }
+        let end = now.timeIntervalSince1970
+        let from = end - Double(seconds)
+        let length = Double(Self.slotSeconds)
+        var wh = 0.0, counted = 0.0
+        for slot in slots {
+            let start = Double(slot.t)
+            guard start <= end, start + length > from else { continue }
+            // The slot being filled right now only reaches as far as now (at least a second).
+            let slotEnd = min(start + length, max(end, start + 1))
+            let whole = slotEnd - start
+            let inside = slotEnd - max(start, from)
+            let share = max(0, min(1, inside / whole))
+            wh += slot.wh * share
+            counted += slot.s * share
+        }
+        return (wh, counted)
     }
 
     /// The last 24 hours as 144 ten-minute averages in watts (nil where the Mac was off, asleep or
@@ -89,11 +105,13 @@ struct EnergyLog: Codable, Equatable {
 
     func summary(now: Date, boot: Date) -> EnergySummary {
         let sameBoot = abs(Int64(boot.timeIntervalSince1970) - bootAt) <= 120
+        let hour = used(lastSeconds: 3600, now: now)
         let day = used(lastSeconds: 24 * 3600, now: now)
         let week = used(lastSeconds: Self.keptSeconds, now: now)
         return EnergySummary(
             uptime: now.timeIntervalSince(boot),
             bootWh: sameBoot ? bootWh : 0, bootSeconds: sameBoot ? bootSeconds : 0, bootPeakW: sameBoot ? bootPeakW : 0,
+            hourWh: hour.wh, hourSeconds: hour.seconds,
             dayWh: day.wh, daySeconds: day.seconds, weekWh: week.wh, weekSeconds: week.seconds,
             firstSlot: slots.first.map { Date(timeIntervalSince1970: TimeInterval($0.t)) },
             spark: spark(now: now))
@@ -104,6 +122,7 @@ struct EnergyLog: Codable, Equatable {
 struct EnergySummary: Equatable {
     var uptime: TimeInterval = 0
     var bootWh = 0.0, bootSeconds = 0.0, bootPeakW = 0.0
+    var hourWh = 0.0, hourSeconds = 0.0
     var dayWh = 0.0, daySeconds = 0.0
     var weekWh = 0.0, weekSeconds = 0.0
     /// The oldest reading kept: "last 7 days" covers less than a week until a week has passed.
@@ -114,10 +133,16 @@ struct EnergySummary: Equatable {
     var bootAverageW: Double? { bootSeconds >= 60 ? bootWh * 3600 / bootSeconds : nil }
 
     static func energyText(_ wh: Double) -> String {
-        if wh >= 1000 { return String(format: "%.2f kWh", wh / 1000) }
-        if wh >= 100 { return "\(Int(wh.rounded())) Wh" }
-        if wh >= 10 { return String(format: "%.1f Wh", wh) }
-        return String(format: "%.2f Wh", wh)
+        let parts = energyParts(wh)
+        return parts.number + " " + parts.unit
+    }
+
+    /// The figure and its unit apart, for showing the number big and the unit small.
+    static func energyParts(_ wh: Double) -> (number: String, unit: String) {
+        if wh >= 1000 { return (String(format: "%.2f", wh / 1000), "kWh") }
+        if wh >= 100 { return ("\(Int(wh.rounded()))", "Wh") }
+        if wh >= 10 { return (String(format: "%.1f", wh), "Wh") }
+        return (String(format: "%.2f", wh), "Wh")
     }
 
     static func durationText(_ seconds: TimeInterval) -> String {
@@ -134,6 +159,8 @@ final class EnergyStore {
     private(set) var log = EnergyLog()
     private let url: URL?
     private var savedAt = Date.distantPast
+    /// Previews and self-tests read the real log but never write to it (the running app owns it).
+    private let readOnly = CommandLine.arguments.contains { $0 == "--render-preview" || $0 == "--selftest-power" }
 
     init(url: URL? = EnergyStore.defaultURL) {
         self.url = url
@@ -155,7 +182,7 @@ final class EnergyStore {
     func summary(now: Date = Date()) -> EnergySummary { log.summary(now: now, boot: Self.bootTime) }
 
     func save() {
-        guard let url, let data = try? JSONEncoder().encode(log) else { return }
+        guard !readOnly, let url, let data = try? JSONEncoder().encode(log) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url, options: .atomic)
     }

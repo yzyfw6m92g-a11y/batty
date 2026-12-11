@@ -528,6 +528,12 @@ enum PowerSelfTest {
         let weekOn = t0.addingTimeInterval(8 * 86400)
         log.add(watts: 10, now: weekOn, boot: later.addingTimeInterval(-60), interval: 15)
         check(log.slots.allSatisfy { $0.t >= Int64(weekOn.timeIntervalSince1970) - EnergyLog.keptSeconds }, "energy: slots older than a week are dropped")
+        var hourly = EnergyLog()
+        for i in 0...720 { hourly.add(watts: 20, now: t0.addingTimeInterval(Double(i) * 15), boot: boot, interval: 15) }   // 3 h at 20 W
+        let lastHour = hourly.summary(now: t0.addingTimeInterval(3 * 3600), boot: boot)
+        check(abs(lastHour.hourWh - 20) < 0.2 && abs(lastHour.hourSeconds - 3600) < 30, "energy: the last hour of a steady 20 W is 20 Wh")
+        check(abs(hourly.summary(now: t0.addingTimeInterval(3 * 3600 + 1800), boot: boot).hourWh - 10) < 0.2,
+              "energy: half an hour after it stopped, the last hour holds half")
         let spark = log.summary(now: t0.addingTimeInterval(3600), boot: boot).spark
         check(spark.count == 144, "energy: the graph has 144 ten-minute points")
         check(AppPowerTracker.chargingMacWatts(onBattery: false, batteryMillivolts: 12_000, batteryMilliamps: 2_000, adapterMilliwatts: 40_000) == 16,

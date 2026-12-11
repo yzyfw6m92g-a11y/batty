@@ -804,6 +804,8 @@ final class AppPowerMonitor: ObservableObject {
     @Published private(set) var energy = EnergySummary()
     private let energyStore = EnergyStore()
 
+    init() { energy = energyStore.summary() }
+
     private var tracker = AppPowerTracker()
     private var timer: Timer?
     private var interval: TimeInterval = 15
@@ -815,6 +817,7 @@ final class AppPowerMonitor: ObservableObject {
 
     func start() {
         tracker.setDisplay(seconds: Double(Self.chosenWindow))
+        energy = energyStore.summary()
         sample(force: true)
         schedule()
     }
