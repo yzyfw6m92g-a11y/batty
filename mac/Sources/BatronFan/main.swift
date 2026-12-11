@@ -11,12 +11,15 @@ import Foundation
 //   batron-fan status                               print the fans (needs no root)
 //
 // "hold" starts a keeper in the background and returns. The keeper holds the speed (and follows
-// the sensor), and hands the fans back to macOS the moment the Batron app that asked is gone, the
-// Mac gets too hot, or it is told to stop. There is only ever one keeper.
+// the sensor), speeds the fans up past what was asked when the processor gets hot (the heat guard),
+// and hands the fans back to macOS the moment the Batron app that asked is gone or it is told to
+// stop. There is only ever one keeper.
 
 let pidFile = "/var/run/batron-fan.pid"
 /// Which sensors this Mac has. Finding them takes about half a second, so it's done once per boot.
 let sensorCache = "/var/run/batron-fan.sensors"
+/// How hard the heat guard is pushing right now (0 to 5), for the app to show. Gone when it isn't.
+let guardFile = "/var/run/batron-fan.guard"
 nonisolated(unsafe) var stopRequested: sig_atomic_t = 0
 
 func fail(_ message: String) -> Never {
@@ -43,7 +46,17 @@ func stopKeeper(release: Bool) {
     if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
 }
 
-func apply(_ mode: FanMode, hardware: FanHardware, last: inout [Int: Double], curve: inout SteadyCurve?) -> Bool {
+/// The step the last keeper's heat guard was on, if it wrote it within the last half minute (a
+/// change of settings replaces the keeper: the new one carries on from there instead of starting over).
+func recentGuardLevel() -> Int? {
+    guard let attributes = try? FileManager.default.attributesOfItem(atPath: guardFile),
+          (attributes[.ownerAccountID] as? NSNumber)?.intValue == 0,
+          let written = attributes[.modificationDate] as? Date, Date().timeIntervalSince(written) < 30,
+          let text = try? String(contentsOfFile: guardFile, encoding: .utf8) else { return nil }
+    return Int(text.trimmingCharacters(in: .whitespacesAndNewlines))
+}
+
+func apply(_ mode: FanMode, hardware: FanHardware, last: inout [Int: Double], curve: inout SteadyCurve?, floor: Double = 0) -> Bool {
     var temperature: Double?
     if case .sensor(let sensor, let start, let full) = mode {
         guard let reading = hardware.temperature(sensor) else { return false }
@@ -53,7 +66,8 @@ func apply(_ mode: FanMode, hardware: FanHardware, last: inout [Int: Double], cu
         temperature = curve!.temperature(forStep: step)
     }
     for fan in hardware.fans() {
-        guard let wanted = FanRules.target(for: mode, fan: fan, temperature: temperature) else { return false }
+        guard let asked = FanRules.target(for: mode, fan: fan, temperature: temperature) else { return false }
+        let wanted = FanRules.guarded(asked, fan: fan, floor: floor)
         let current = last[fan.index]
         if !fan.forced || current == nil || FanRules.worthChanging(from: current!, to: wanted, fan: fan) {
             guard hardware.force(fan, rpm: wanted) else { return false }
@@ -67,7 +81,7 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 guard let command = arguments.first else { fail("usage: batron-fan auto | hold <pid> <mode…> | status") }
 
 if command == "version" {
-    print("4")   // PrivilegedHelper.fanHelperVersion: raise both when the commands change
+    print("7")   // PrivilegedHelper.fanHelperVersion: raise both when the commands change
     exit(0)
 }
 
@@ -91,6 +105,7 @@ switch command {
 case "auto":
     guard arguments.count == 1 else { fail("usage: batron-fan auto") }
     stopKeeper(release: true)
+    unlink(guardFile)
     exit(hardware.releaseAll() ? 0 : 1)
 
 case "hold":
@@ -99,7 +114,13 @@ case "hold":
     stopKeeper(release: false)
     // Try it once here, so a refusal is reported to the app instead of lost in the background.
     var last: [Int: Double] = [:], curve: SteadyCurve?
-    guard apply(mode, hardware: hardware, last: &last, curve: &curve) else {
+    // With the heat guard's say from the first moment, so a hot Mac's fans don't dip while the keeper starts.
+    var firstGuard = HeatGuard(startingLevel: recentGuardLevel())
+    var firstFloor = 0.0
+    if mode != .fullBlast, let hottest = hardware.temperature(.processor) {
+        firstFloor = firstGuard.update(processor: hottest, now: ProcessInfo.processInfo.systemUptime)
+    }
+    guard apply(mode, hardware: hardware, last: &last, curve: &curve, floor: firstFloor) else {
         hardware.releaseAll()
         fail("the fans didn't accept the speed")
     }
@@ -128,11 +149,13 @@ case "keep":
     if case .sensor = mode { pause = 1 } else { pause = 2 }
     func finish() -> Never {
         hardware.releaseAll()
+        unlink(guardFile)
         if keeperPid() == getpid() { unlink(pidFile) }
         exit(0)
     }
     var last: [Int: Double] = [:], curve: SteadyCurve?
     var failures = 0
+    var heat = HeatGuard(startingLevel: recentGuardLevel()), shownFloor = -1.0
     while true {
         if stopRequested == 2 { exit(0) }
         if stopRequested != 0 { finish() }
@@ -140,9 +163,21 @@ case "keep":
         if kill(owner, 0) != 0 && errno == ESRCH { finish() }
         // Another keeper has taken over.
         if let current = keeperPid(), current != getpid() { exit(0) }
-        // Too hot: macOS takes it from here.
-        if let hottest = hardware.temperature(.processor), hottest >= FanRules.failsafeDegrees, mode != .fullBlast { finish() }
-        if apply(mode, hardware: hardware, last: &last, curve: &curve) {
+        // A hot processor gets the cooling it needs whatever was asked for (and the fans stay ours:
+        // handing them back would only drop the user's choice every time the Mac works hard).
+        var floor = 0.0
+        if mode != .fullBlast, let hottest = hardware.temperature(.processor) {
+            floor = heat.update(processor: hottest, now: ProcessInfo.processInfo.systemUptime)
+        }
+        if floor != shownFloor {
+            shownFloor = floor
+            if floor > 0 {
+                try? "\(Int((floor * Double(HeatGuard.steps)).rounded()))\n".write(toFile: guardFile, atomically: true, encoding: .utf8)
+            } else {
+                unlink(guardFile)
+            }
+        }
+        if apply(mode, hardware: hardware, last: &last, curve: &curve, floor: floor) {
             failures = 0
         } else {
             failures += 1

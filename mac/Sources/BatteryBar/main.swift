@@ -1,3 +1,4 @@
+import FanCore
 import AppKit
 import ServiceManagement
 import SwiftUI
@@ -106,6 +107,10 @@ func renderPreview(to path: String, live: Bool) async {
             store.fans.preview(.processor, reads: degrees)
             store.fans.preview(.enclosure, reads: degrees - 40)
         }
+        if CommandLine.arguments.contains("--fan-working") { store.fans.preview(working: true) }
+        if CommandLine.arguments.contains("--fan-idle") { store.fans.preview(working: false) }
+        if let flag = CommandLine.arguments.first(where: { $0.hasPrefix("--fan-sensor=") }),
+           let sensor = FanSensor(rawValue: String(flag.dropFirst("--fan-sensor=".count))) { store.fans.sensor = sensor }
         if CommandLine.arguments.contains("--expand-apps") { UserDefaults.standard.set(false, forKey: "appsCollapsed") }
     }
     var png: Data?

@@ -1,44 +1,89 @@
 import FanCore
 import SwiftUI
 
-/// The fan button in the header, left of Edit. On automatic: just the fan. Held by Batron: filled,
-/// with what it's held to. A click shows or hides the fan card.
+/// The fan button in the header, left of Edit. A click shows or hides the fan card. Three looks:
+///   automatic                      the fan alone, dim like the buttons beside it
+///   a mode is on, fans idling      still dim, with what it follows beside the picture
+///   Batron is working the fans     lit (filled): a held speed, a curve that has stepped up,
+///                                  full blast or the heat guard
+/// So it only draws the eye while the fans are really being made to do something.
+///
+/// What it shows is always "a picture of the thing measured, the number, its unit":
+///   a constant speed      fan          2100 rpm
+///   following a sensor    thermometer  64°        (case, processor, graphics, battery)
+///   following the power   bolt         50 W
+///   full blast            fan          Max
+/// so a number is never left without saying what it is a number of.
 struct FanButton: View {
     @ObservedObject var fans: FanController
     let open: Bool
     let action: () -> Void
 
-    private var label: String? {
-        switch fans.choice {
-        case .auto: return nil
-        case .constant: return "\(Int((fans.rpm / 50).rounded() * 50))"
-        case .sensor: return fans.temperatures[fans.sensor].map { "\(Int($0.rounded()))\(fans.sensor == .power ? " W" : "°")" } ?? "Sensor"
-        case .fullBlast: return "Max"
+    struct Readout: Equatable {
+        var symbol: String
+        var value: String
+        /// Set in small type after the number ("rpm", "W"); a degree sign belongs to the number itself.
+        var unit: String? = nil
+    }
+
+    static func readout(choice: FanController.Choice, rpm: Double, sensor: FanSensor, reading: Double?) -> Readout? {
+        switch choice {
+        case .auto:
+            return nil
+        case .constant:
+            return Readout(symbol: "fan.fill", value: "\(Int((rpm / 50).rounded() * 50))", unit: "rpm")
+        case .fullBlast:
+            return Readout(symbol: "fan.fill", value: "Max")
+        case .sensor:
+            let number = reading.map { "\(Int($0.rounded()))" } ?? "–"
+            if sensor == .power { return Readout(symbol: "bolt.fill", value: number, unit: "W") }
+            return Readout(symbol: "thermometer.medium", value: number + "°")
         }
     }
 
+    private var readout: Readout? {
+        Self.readout(choice: fans.choice, rpm: fans.rpm, sensor: fans.sensor, reading: fans.temperatures[fans.sensor])
+    }
+
     var body: some View {
-        let on = fans.choice != .auto
+        let held = fans.choice != .auto
+        let lit = fans.working
+        let readout = self.readout
         Button(action: action) {
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 if fans.isBusy {
                     ProgressView().controlSize(.mini).scaleEffect(0.7).frame(width: 12, height: 12)
                 } else {
-                    Image(systemName: "fan.fill").font(.system(size: 11.5, weight: .semibold))
+                    // The picture goes with the unit: a fan for a speed, a thermometer for degrees,
+                    // a bolt for watts. On automatic there is no number, so it's the fan.
+                    Image(systemName: readout?.symbol ?? "fan.fill").font(.system(size: 11.5, weight: .semibold))
                 }
-                if let label, !fans.isBusy {
-                    Text(label).font(.system(size: 11.5, weight: .semibold)).monospacedDigit()
+                if let readout, !fans.isBusy {
+                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                        Text(readout.value)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .monospacedDigit()
+                        if let unit = readout.unit {
+                            Text(unit)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .opacity(0.6)
+                        }
+                    }
+                    .fixedSize()
                 }
             }
-            .foregroundColor(on ? Theme.background : Theme.textSecondary)
-            .padding(.horizontal, on ? 9 : 0)
+            .foregroundColor(lit ? Theme.background : Theme.textSecondary)
+            .padding(.horizontal, held ? 9 : 0)
             .frame(minWidth: 26, minHeight: 26)
-            .background(Capsule().fill(on ? Theme.textPrimary : Theme.card))
-            .overlay(Capsule().strokeBorder(open && !on ? Theme.textSecondary.opacity(0.5) : .clear, lineWidth: 1))
+            .background(Capsule().fill(lit ? Theme.textPrimary : Theme.card))
+            .overlay(Capsule().strokeBorder(open && !lit ? Theme.textSecondary.opacity(0.5) : .clear, lineWidth: 1))
             .contentShape(Capsule())
+            .animation(.easeOut(duration: 0.2), value: lit)
         }
         .buttonStyle(.plain)
-        .help(on ? "Batrón is running the fans. Click to change or go back to automatic" : "Fans: speed and control")
+        .help(lit ? "Batrón is running the fans faster. Click to change or go back to automatic"
+                  : held ? "Batrón has the fans, and they are idling. Click to change or go back to automatic"
+                         : "Fans: speed and control")
     }
 }
 
@@ -71,10 +116,11 @@ struct FanCard: View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 12) {
                 ZStack {
-                    Circle().fill(fans.choice != .auto ? Theme.textPrimary : Theme.glyphBackground)
+                    // Lit only while Batron is working the fans, like the button in the header.
+                    Circle().fill(fans.working ? Theme.textPrimary : Theme.glyphBackground)
                     Image(systemName: "fan.fill")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(fans.choice != .auto ? Theme.background : Theme.textPrimary)
+                        .foregroundColor(fans.working ? Theme.background : Theme.textPrimary)
                 }
                 .frame(width: 34, height: 34)
                 VStack(alignment: .leading, spacing: 2) {
@@ -105,6 +151,9 @@ struct FanCard: View {
             if fans.choice == .constant { constantControls }
             if fans.choice == .sensor { sensorControls }
 
+            if fans.guardLevel > 0, let processor = fans.temperatures[.processor] {
+                note("Running faster than set: the processor is at \(Int(processor.rounded()))°. The fans go back to your setting when it cools.")
+            }
             if let other = fans.otherFanApp {
                 note("\(other) is also running. Two fan apps undo each other: set it to automatic or quit it.")
             } else if fans.heldByOther {

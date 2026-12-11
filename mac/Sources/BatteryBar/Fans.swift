@@ -43,6 +43,10 @@ final class FanController: ObservableObject {
     @Published private(set) var error: String?
     /// Another fan app is running: two programs setting the same fans undo each other.
     @Published private(set) var otherFanApp: String?
+    /// The helper's heat guard is running the fans faster than asked: how hard, 1 to 5 (0 = it isn't).
+    @Published private(set) var guardLevel = 0
+    /// When the fans were last taken back after slipping away, so that isn't tried for ever.
+    private var retakes: [Date] = []
 
     private let hardware: FanHardware?
     /// The controller isn't safe to use from two threads at once: all reads go through here.
@@ -76,6 +80,17 @@ final class FanController: ObservableObject {
         let low = fans.map(\.minimum).min() ?? 1200, high = fans.map(\.maximum).max() ?? 6000
         return low < high ? low...high : 1200...6000
     }
+
+    /// Batron is making the fans do more than their slowest right now: its constant speed, its
+    /// curve having stepped up, full blast or the heat guard. This is what lights the fan button;
+    /// a mode that is on but has the fans idling stays as quiet to the eye as it is to the ear.
+    var working: Bool {
+        if let previewWorking { return previewWorking }
+        return choice != .auto && fans.contains(where: FanRules.working)
+    }
+    private var previewWorking: Bool?
+    /// Preview hook.
+    func preview(working: Bool) { previewWorking = working }
 
     /// Fans held by something, but not by Batron.
     var heldByOther: Bool { choice == .auto && fans.contains(where: \.forced) }
@@ -140,8 +155,12 @@ final class FanController: ObservableObject {
             var temperatures: [FanSensor: Double] = [:]
             for sensor in FanSensor.allCases { temperatures[sensor] = hardware.temperature(sensor) }
             let other = Self.runningFanApp()
+            let guardLevel = (try? String(contentsOfFile: "/var/run/batron-fan.guard", encoding: .utf8))
+                .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0
             DispatchQueue.main.async {
                 guard let self else { return }
+                let level = self.choice == .auto || self.choice == .fullBlast ? 0 : min(5, max(0, guardLevel))
+                if self.guardLevel != level { self.guardLevel = level }
                 if self.fans != fans { self.fans = fans }
                 if self.temperatures != temperatures { self.temperatures = temperatures }
                 if self.otherFanApp != other { self.otherFanApp = other }
@@ -153,6 +172,15 @@ final class FanController: ObservableObject {
                     self.unheldReadings += 1
                     if self.unheldReadings >= 2 {
                         self.unheldReadings = 0
+                        // They slipped away (sleep, or the helper stopped): take them back, quietly,
+                        // twice in five minutes at most. Only then is the choice given up.
+                        let now = Date()
+                        self.retakes.removeAll { now.timeIntervalSince($0) > 300 }
+                        if self.retakes.count < 2 {
+                            self.retakes.append(now)
+                            self.apply(allowPrompt: false)
+                            return
+                        }
                         self.setChoice(.auto)
                         self.error = "The fans went back to automatic"
                         // Make sure nothing of ours is left holding them.

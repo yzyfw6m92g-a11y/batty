@@ -147,6 +147,88 @@ public struct SteadyCurve {
     }
 }
 
+/// The heat guard's memory: the processor's average and the step it has the fans on.
+///
+/// Up is quick (a hot chip can't wait). Down is one step at a time and comes in two kinds:
+///  - the chip is clearly cool (the load has gone): a step every `coolDwell`, so the fans are
+///    quiet again within a minute or so;
+///  - the chip is only a little cooler (the fans are what is keeping it there): a step is tried
+///    only once the average is two steps' worth below, after `downDwell`. If that step is followed
+///    by a step straight back up it was one too many, and the next try waits twice as long.
+/// Measured on a 16-inch MacBook Pro at 60-75 W: each step of fan speed is worth about 3.5 degrees.
+public struct HeatGuard {
+    public static let steps = 5
+    static let upMargin = 0.6, upDwell = 8.0
+    /// How far below a step's own temperature the average must be before stepping down from it, in steps.
+    static let downMargin = 2.0
+    static let firstDownDwell = 45.0, longestDownDwell = 600.0
+    /// A step back up this soon after a careful step down means the lower step couldn't hold.
+    static let bounceSeconds = 180.0
+    /// This far under the guard's start, the fans are no longer what keeps the chip cool.
+    static let coolDegrees = 8.0, coolDwell = 20.0
+
+    public private(set) var level = 0
+    public private(set) var average: Double?
+    public private(set) var downDwell = HeatGuard.firstDownDwell
+    private var lastReading: Double?, lastChange: Double?, lastDown: Double?
+    private let startingLevel: Int?
+
+    /// `startingLevel`: the step a guard that ran until a moment ago was on, to carry on from
+    /// (a change of fan settings starts a new one, and the fans shouldn't dip while it finds its place).
+    public init(startingLevel: Int? = nil) {
+        self.startingLevel = startingLevel.map { min(Self.steps, max(0, $0)) }
+    }
+
+    public var floor: Double { Double(level) / Double(Self.steps) }
+
+    /// Takes the hottest core's reading and returns the least the fans may do, 0 (no say) to 1 (flat out).
+    public mutating func update(processor: Double, now: Double) -> Double {
+        let elapsed = lastReading.map { max(0, now - $0) } ?? 0
+        lastReading = now
+        if let average {
+            self.average = average + (processor - average) * (1 - exp(-elapsed / FanRules.guardAveragingSeconds))
+        } else {
+            average = processor
+        }
+        let smoothed = average ?? processor
+        let degreesPerStep = (FanRules.guardFull - FanRules.guardStart) / Double(Self.steps)
+        // Where the average sits on the guard's scale, in steps. Below the start it goes negative.
+        let position = (smoothed - FanRules.guardStart) / degreesPerStep
+        let wanted = min(Self.steps, max(0, Int(position.rounded())))
+        if processor >= FanRules.guardPanic {
+            if level != Self.steps { level = Self.steps; lastChange = now }
+            return 1
+        }
+        guard let changed = lastChange else {
+            // One reading is all there is, and the hottest core jumps about: don't round it up.
+            level = startingLevel ?? min(Self.steps, max(0, Int(position.rounded(.down))))
+            lastChange = now
+            return floor
+        }
+        let held = now - changed
+        let wantsUp = position >= Double(level) + Self.upMargin
+        let cool = smoothed <= FanRules.guardStart - Self.coolDegrees
+        if wantsUp && wanted > level && (held >= Self.upDwell || position >= Double(level) + 1.5) {
+            if let down = lastDown, now - down < Self.bounceSeconds {
+                downDwell = min(Self.longestDownDwell, downDwell * 2)
+                lastDown = nil
+            }
+            level = wanted
+            lastChange = now
+        } else if level > 0 && cool && held >= Self.coolDwell {
+            level -= 1
+            lastChange = now
+        } else if level > 0 && position <= Double(level) - Self.downMargin && held >= downDwell {
+            level -= 1
+            lastChange = now
+            lastDown = now
+        }
+        // All the way down: the load has gone, so forget the caution it taught.
+        if level == 0 && lastDown == nil { downDwell = Self.firstDownDwell }
+        return floor
+    }
+}
+
 /// How the fans are run.
 public enum FanMode: Equatable {
     /// macOS decides.
@@ -190,8 +272,23 @@ public enum FanMode: Equatable {
 public enum FanRules {
     /// Sensor mode's temperatures must make sense: a real range, not one that would let the Mac cook.
     public static let minimumSpread = 10.0
-    /// Above this the fans are handed back to macOS whatever was asked: it knows how to protect the Mac.
-    public static let failsafeDegrees = 100.0
+    /// The heat guard. Whatever speed was asked for, the processor decides the least the fans may do:
+    /// nothing extra below `guardStart`, flat out from `guardFull`, in steps between (on an average
+    /// of the hottest core, so it doesn't jump about). A quiet setting stays quiet until the chip
+    /// really is hot, and then gets the cooling it needs instead of being dropped.
+    /// (An earlier version handed the fans back to macOS at 100 degrees. Under a heavy load Apple's
+    /// chips sit at 100 by design, so that gave up on every long build or render.)
+    public static let guardStart = 95.0
+    public static let guardFull = 105.0
+    public static let guardAveragingSeconds = 10.0
+    /// One reading this high is enough: flat out at once, no averaging.
+    public static let guardPanic = 108.0
+
+    /// A speed with the guard's floor applied: never below `floor` (0 to 1) of the fan's own range.
+    public static func guarded(_ target: Double, fan: FanInfo, floor: Double) -> Double {
+        let low = min(fan.minimum, fan.maximum), high = max(fan.minimum, fan.maximum)
+        return max(target, low + (high - low) * min(1, max(0, floor)))
+    }
 
     public static func validCurve(_ sensor: FanSensor, start: Double, full: Double) -> Bool {
         sensor.startRange.contains(start) && sensor.fullRange.contains(full) && full - start >= minimumSpread
@@ -215,6 +312,13 @@ public enum FanRules {
             guard let temperature else { return nil }
             return low + (high - low) * fraction(temperature: temperature, start: start, full: full)
         }
+    }
+
+    /// A fan that is held and asked for clearly more than its slowest: somebody is making it work.
+    /// (Held at its slowest it is only being kept quiet, which is no work at all.)
+    public static func working(_ fan: FanInfo) -> Bool {
+        let low = min(fan.minimum, fan.maximum), high = max(fan.minimum, fan.maximum)
+        return fan.forced && fan.target >= low + (high - low) * 0.05
     }
 
     /// Sensor mode doesn't chase every flicker: a new speed is only sent when it differs enough.

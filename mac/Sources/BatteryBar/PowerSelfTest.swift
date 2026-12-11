@@ -428,6 +428,45 @@ enum PowerSelfTest {
               "fans: sensor mode is slowest below the start and fastest above the top")
         check(abs((FanRules.target(for: curve, fan: fan, temperature: 70) ?? 0) - (1350 + 3999 * 0.5)) < 0.01, "fans: and a straight line between (70° of 50-90° is halfway)")
         check(FanRules.target(for: curve, fan: fan, temperature: nil) == nil, "fans: no reading means no guess (the helper then gives the fans back)")
+        check(FanRules.guarded(2000, fan: fan, floor: 0) == 2000 && FanRules.guarded(2000, fan: fan, floor: 1) == 5349
+              && abs(FanRules.guarded(2000, fan: fan, floor: 0.6) - (1350 + 3999 * 0.6)) < 0.01 && FanRules.guarded(5000, fan: fan, floor: 0.6) == 5000,
+              "heat guard: the fans never run below its floor, and it never slows a faster setting")
+        let idling = FanInfo(index: 0, rpm: 1350, minimum: 1350, maximum: 5349, target: 1350, forced: true)
+        let pushed = FanInfo(index: 0, rpm: 2100, minimum: 1350, maximum: 5349, target: 2150, forced: true)
+        let macOSBusy = FanInfo(index: 0, rpm: 4300, minimum: 1350, maximum: 5349, target: 4300, forced: false)
+        check(!FanRules.working(idling) && FanRules.working(pushed) && !FanRules.working(macOSBusy),
+              "fan button: lit only for a fan Batron holds above its slowest, not one idling or one macOS is running")
+        var heat = HeatGuard()
+        var guardFloor = 0.0
+        for second in 0..<60 { guardFloor = heat.update(processor: 80, now: Double(second)) }
+        check(guardFloor == 0, "heat guard: at 80° it has no say")
+        for second in 60..<180 { guardFloor = heat.update(processor: 101, now: Double(second)) }
+        check(guardFloor == 0.6, "heat guard: a steady 101° brings the fans to 3 of 5 steps, without letting go of them")
+        for second in 180..<300 { guardFloor = heat.update(processor: 106, now: Double(second)) }
+        check(guardFloor == 1, "heat guard: 105° and over is flat out")
+        for second in 300..<310 { guardFloor = heat.update(processor: 85, now: Double(second)) }
+        check(guardFloor == 0.8, "heat guard: cooling, it comes down one step at a time, not all at once")
+        for second in 310..<400 { guardFloor = heat.update(processor: 85, now: Double(second)) }
+        check(guardFloor == 0, "heat guard: once the chip is clearly cool the fans are quiet again within 100 seconds")
+        // A load where the lower step can't hold: every step down to 1 heats the chip straight back up.
+        var bouncing = HeatGuard()
+        var clock = 0.0, ups = 0, before = 0
+        for _ in 0..<1800 {
+            clock += 1
+            before = bouncing.level
+            _ = bouncing.update(processor: bouncing.level >= 2 ? 94.5 : 103, now: clock)
+            if bouncing.level > before { ups += 1 }
+        }
+        // After each bounce the next try waits 90 s, then 3, 6 and 10 minutes.
+        check(ups <= 6 && bouncing.downDwell == 600, "heat guard: when a step down doesn't hold, it waits longer before trying again (\(ups) climbs in 30 minutes)")
+        var sudden = HeatGuard()
+        _ = sudden.update(processor: 70, now: 0)
+        check(sudden.update(processor: 109, now: 1) == 1, "heat guard: one reading of 108° or more is flat out at once")
+        var spiky = HeatGuard()
+        check(spiky.update(processor: 98.9, now: 0) == 0.2, "heat guard: a first reading isn't rounded up (98.9° starts on step 1, not 2)")
+        var carried = HeatGuard(startingLevel: 3)
+        check(carried.update(processor: 97, now: 0) == 0.6, "heat guard: a new one carries on from the step the last one was on")
+        guardSimulation()
         check(!FanRules.worthChanging(from: 3000, to: 3040, fan: fan) && FanRules.worthChanging(from: 3000, to: 3200, fan: fan), "fans: small wobbles aren't sent to the fans")
         check(FanMode(arguments: ["constant", "3000"]) == .constant(rpm: 3000) && FanMode(arguments: ["max"]) == .fullBlast
               && FanMode(arguments: ["sensor", "graphics", "45", "80"]) == .sensor(.graphics, start: 45, full: 80), "fans: the helper reads the modes back")
@@ -507,10 +546,53 @@ enum PowerSelfTest {
               && KeyboardLight.level(for: 0.5) == .other && KeyboardLight.level(for: 0.125) == .other, "keyboard: what macOS reports is read back as the right level")
 
         energyChecks()
+        let constant = FanButton.readout(choice: .constant, rpm: 2120, sensor: .enclosure, reading: 50)
+        check(constant == FanButton.Readout(symbol: "fan.fill", value: "2100", unit: "rpm"), "fan button: a constant speed is a fan, the speed and 'rpm'")
+        let hot = FanButton.readout(choice: .sensor, rpm: 2100, sensor: .processor, reading: 103.6)
+        check(hot == FanButton.Readout(symbol: "thermometer.medium", value: "104°"), "fan button: following a sensor is a thermometer and degrees, three digits too")
+        let watts = FanButton.readout(choice: .sensor, rpm: 2100, sensor: .power, reading: 52.8)
+        check(watts == FanButton.Readout(symbol: "bolt.fill", value: "53", unit: "W"), "fan button: following the power is a bolt and watts")
+        let unread = FanButton.readout(choice: .sensor, rpm: 2100, sensor: .battery, reading: nil)
+        check(unread?.value == "–°" && FanButton.readout(choice: .auto, rpm: 2100, sensor: .battery, reading: 30) == nil,
+              "fan button: no reading yet is a dash, automatic shows no number")
+        check(FanButton.readout(choice: .fullBlast, rpm: 2100, sensor: .power, reading: 50)?.value == "Max", "fan button: full blast says Max")
 
         if live { runLive() }
         print(failures == 0 ? "\nall passed" : "\n\(failures) FAILED")
         return failures == 0 ? 0 : 1
+    }
+
+    /// The heat guard against a chip like the one measured (a 16-inch MacBook Pro): every fan step
+    /// is worth about 3 degrees at 68 W, the hottest core follows with a 12 second lag and wobbles.
+    private static func guardSimulation() {
+        func run(_ guardian: inout HeatGuard, temperature: inout Double, watts: Double, from: Int, seconds: Int) -> (changes: Int, hottest: Double) {
+            var changes = 0, hottest = 0.0
+            for second in from..<(from + seconds) {
+                let settles: Double = 45 + watts * (0.93 - 0.046 * Double(guardian.level))
+                temperature += (settles - temperature) * (1 - exp(-1.0 / 12))
+                let reading: Double = temperature + 1.5 * sin(Double(second) * 1.7)
+                let level = guardian.level
+                _ = guardian.update(processor: reading, now: Double(second))
+                if guardian.level != level && second - from >= 120 { changes += 1 }
+                if second - from >= 120 { hottest = max(hottest, temperature) }
+            }
+            return (changes, hottest)
+        }
+        var guardian = HeatGuard()
+        var temperature = 60.0
+        let heavy = run(&guardian, temperature: &temperature, watts: 68, from: 0, seconds: 1800)
+        check(heavy.changes <= 2 && heavy.hottest < 103 && guardian.level >= 2,
+              "heat guard: half an hour at 68 W settles on one fan step (\(heavy.changes) changes after the first 2 minutes, step \(guardian.level), hottest \(Int(heavy.hottest))°)")
+        var quietAfter = -1
+        for second in 0..<300 where quietAfter < 0 {
+            _ = run(&guardian, temperature: &temperature, watts: 15, from: 1800 + second, seconds: 1)
+            if guardian.level == 0 { quietAfter = second }
+        }
+        check(quietAfter >= 0 && quietAfter <= 120, "heat guard: when the work ends the fans are back to the quiet setting in \(quietAfter) s")
+        let light = run(&guardian, temperature: &temperature, watts: 40, from: 2400, seconds: 900)
+        check(guardian.level == 0 && light.changes == 0, "heat guard: a moderate 40 W never wakes it (hottest \(Int(light.hottest))°)")
+        let burst = run(&guardian, temperature: &temperature, watts: 85, from: 3300, seconds: 600)
+        check(guardian.level >= 4 && burst.hottest < 108, "heat guard: at 85 W it goes to step \(guardian.level) and holds \(Int(burst.hottest))°")
     }
 
     /// The energy log: adding up, sleep not billed, a new start-up starting over, the rolling windows.
