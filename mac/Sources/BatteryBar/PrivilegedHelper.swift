@@ -45,12 +45,13 @@ enum PrivilegedHelper {
     /// Runs the fan helper as root. Without a password when it's set up; otherwise (if allowed) one
     /// admin prompt that installs it and runs the command, so it's the last time macOS asks.
     static func runFan(_ arguments: [String], allowPrompt: Bool) -> Bool {
-        if fanHelperCurrent() {
-            if runWithoutPassword([fanHelper] + arguments) { return true }
-            // Set up and allowed, but the command itself failed (the fans refused): asking for a
-            // password again wouldn't change that, so don't.
-            if runWithoutPassword([fanHelper, "version"]) { return false }
-        }
+        // Whatever helper is installed, if it can do this without a password, that's the end of it:
+        // never ask just because a version check came out different.
+        if runWithoutPassword([fanHelper] + arguments) { return true }
+        // It's set up but the command failed. With a current helper that means the fans refused
+        // (another fan app holds them): a password wouldn't change that, so don't ask. Only an
+        // older helper that may not know this command is worth replacing.
+        if runWithoutPassword([fanHelper, "version"]) && fanHelperCurrent() { return false }
         guard allowPrompt, let setup = Bundle.main.path(forResource: "helper-setup", ofType: "sh"),
               let awake = Bundle.main.path(forResource: "awake", ofType: "sh"), let fan = bundledFanHelper else { return false }
         let script = "/bin/sh \"$0\" install \"$1\" \"$2\" \"$3\" >/dev/null 2>&1; shift 4; exec \"$@\""
