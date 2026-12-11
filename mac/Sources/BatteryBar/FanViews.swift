@@ -81,19 +81,23 @@ struct FanCard: View {
                     Text(fans.fans.count == 1 ? "Fan" : "Fans")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundColor(Theme.textPrimary)
+                    // Never cut short: a processor at 100° and over is exactly when it matters.
                     Text(temperatures.isEmpty ? "No temperature sensors" : temperatures)
                         .font(.system(size: 11))
+                        .monospacedDigit()
                         .foregroundColor(Theme.textSecondary)
                         .lineLimit(1)
+                        .fixedSize()
                 }
-                Spacer(minLength: 8)
+                .layoutPriority(1)
+                Spacer(minLength: 6)
+                // The speeds give way instead (a little smaller) when both lines are at their widest.
                 Text(speeds)
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundColor(Theme.textPrimary)
                     .lineLimit(1)
-                    .fixedSize()
-                    .layoutPriority(1)
+                    .minimumScaleFactor(0.8)
             }
 
             chips(FanController.Choice.allCases, title: \.title, selected: { fans.choice == $0 }) { fans.select($0) }

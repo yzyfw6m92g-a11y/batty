@@ -102,6 +102,10 @@ func renderPreview(to path: String, live: Bool) async {
         default: store.keyboardLight.preview(.off)
         }
         try? await Task.sleep(nanoseconds: 700_000_000)
+        if let flag = CommandLine.arguments.first(where: { $0.hasPrefix("--fan-temp=") }), let degrees = Double(flag.dropFirst("--fan-temp=".count)) {
+            store.fans.preview(.processor, reads: degrees)
+            store.fans.preview(.enclosure, reads: degrees - 40)
+        }
         if CommandLine.arguments.contains("--expand-apps") { UserDefaults.standard.set(false, forKey: "appsCollapsed") }
     }
     var png: Data?

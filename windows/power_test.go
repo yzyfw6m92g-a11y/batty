@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/binary"
 	"math"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -63,7 +64,7 @@ func TestEnergyLog(t *testing.T) {
 	}
 	// Saved and read back.
 	e.save()
-	if back := loadEnergy(strings.TrimSuffix(e.path, "/energy.json")); back.DayWh != e.DayWh {
+	if back := loadEnergy(filepath.Dir(e.path)); back.DayWh != e.DayWh {
 		t.Fatalf("saved %v read %v", e.DayWh, back.DayWh)
 	}
 }

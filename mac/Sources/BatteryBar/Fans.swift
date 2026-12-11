@@ -173,6 +173,8 @@ final class FanController: ObservableObject {
 
     /// For rendered previews only: looks chosen, without touching the fans.
     func preview(_ value: Choice) { choice = value }
+    /// Preview hook: pretend a sensor reads this, to check how the card copes with big numbers.
+    func preview(_ sensor: FanSensor, reads value: Double) { temperatures[sensor] = value }
 
     // MARK: Changing it
 

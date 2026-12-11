@@ -381,13 +381,19 @@ enum PowerSelfTest {
         tracker.setDisplay(seconds: 0)
         check(abs(wattsOfA() - 12) < 0.01 && abs(tracker.snapshot.coveredSeconds - 10) < 0.01, "window: 'now' is the newest reading alone (12 W over 10 s)")
         tracker.setDisplay(seconds: 60)
-        check(abs(wattsOfA() - (30 * 1 + 30 * 12) / 60.0) < 0.3, "window: one minute averages the burst with the calm before it (6.5 W)")
+        let oneMinute: Double = 390.0 / 60.0      // 30 s at 1 W, 30 s at 12 W
+        check(abs(wattsOfA() - oneMinute) < 0.3, "window: one minute averages the burst with the calm before it (6.5 W)")
         tracker.setDisplay(seconds: 300)
-        check(abs(wattsOfA() - (270 * 1 + 30 * 12) / 300.0) < 0.1, "window: five minutes (2.1 W)")
+        let fiveMinutes: Double = 630.0 / 300.0   // 270 s at 1 W, 30 s at 12 W
+        check(abs(wattsOfA() - fiveMinutes) < 0.1, "window: five minutes (2.1 W)")
         tracker.setDisplay(seconds: 900)
-        check(abs(wattsOfA() - (570 * 1 + 30 * 12) / 600.0) < 0.05 && abs(tracker.snapshot.coveredSeconds - 600) < 0.01,
+        let tenMinutes: Double = 930.0 / 600.0    // 570 s at 1 W, 30 s at 12 W
+        let tenCovered: Bool = abs(tracker.snapshot.coveredSeconds - 600) < 0.01
+        check(abs(wattsOfA() - tenMinutes) < 0.05 && tenCovered,
               "window: fifteen minutes uses all there is so far (10 minutes, 1.55 W)")
-        check(abs((tracker.steady.apps.first?.watts ?? 0) - (150 * 1 + 30 * 12) / 180.0) < 0.1, "window: the steady figure stays on 3 minutes (2.8 W)")
+        let steadyWatts: Double = tracker.steady.apps.first?.watts ?? 0
+        let threeMinutes: Double = 510.0 / 180.0  // 150 s at 1 W, 30 s at 12 W
+        check(abs(steadyWatts - threeMinutes) < 0.1, "window: the steady figure stays on 3 minutes (2.8 W)")
         tracker.setDisplay(seconds: 0)
         check(tracker.snapshot.heavy == nil, "window: a 30 s burst showing 12 W 'now' doesn't raise the alert (2.8 W over 3 minutes)")
         //     On a few seconds the charge counter's steps are too coarse: the instant readings are used.
