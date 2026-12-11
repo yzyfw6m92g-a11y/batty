@@ -369,6 +369,7 @@ final class BatteryStore: ObservableObject {
         store.lastRefresh = now
         store.lowPowerMode = lowPower
         store.appPower.setSnapshot(.sample(heavy: heavy))
+        store.appPower.setEnergy(.sample)
         return store
     }
 }

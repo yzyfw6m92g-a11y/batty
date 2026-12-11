@@ -99,6 +99,8 @@ struct BatteryPanelView: View {
     @AppStorage("bluetoothCollapsed") private var bluetoothCollapsed = false
     /// The "Power by app" list's caret. Folded until opened, to keep the panel short.
     @AppStorage("appsCollapsed") private var appsCollapsed = true
+    /// "Energy used": open until folded.
+    @AppStorage("energyCollapsed") private var energyCollapsed = false
     /// The fan card under the header, opened with the fan button.
     @State private var fanOpen = CommandLine.arguments.contains("--fan-open")   // the flag is for previews
 
@@ -139,6 +141,7 @@ struct BatteryPanelView: View {
 
                     if !custom.editing {
                         PowerByAppSection(power: store.appPower.snapshot, collapsed: $appsCollapsed) { store.appPower.setWindow(seconds: $0) }
+                        EnergySection(energy: store.appPower.energy, collapsed: $energyCollapsed)
                     }
 
                     let list = Customization.bluetoothList

@@ -104,6 +104,9 @@ struct PowerReading {
     /// with the battery idle; nil while charging (see `AppPowerTracker.wholeMacWatts`).
     var loadNowWatts: Double?
     var onBattery: Bool
+    /// The whole Mac's draw for the energy log: `loadNowWatts`, or while charging the charger's
+    /// input less what goes into the battery (an estimate; nil when neither can be told).
+    var energyWatts: Double? = nil
     var batteryWh: Double?
     /// Newly seen processes only: which app each belongs to.
     var groups: [pid_t: AppGroup]
@@ -164,7 +167,7 @@ enum PowerScanner {
         return PowerReading(
             time: now, energyNJ: energy, gpuNS: gpu.perPid, gpuUtilization: gpu.utilization,
             chargeMilliampHours: gauge.milliampHours, batteryMillivolts: gauge.millivolts, loadNowWatts: gauge.watts,
-            onBattery: onBattery, batteryWh: batteryCapacityWh(),
+            onBattery: onBattery, energyWatts: gauge.energyWatts, batteryWh: batteryCapacityWh(),
             groups: alive, chip: ChipMeter.read(),
             cpuSeconds: cpu, childSeconds: children, parents: parents
         )
@@ -267,9 +270,9 @@ enum PowerScanner {
     }
 
     /// The battery's charge counter, voltage, and the Mac's draw right now.
-    private static func batteryGauge(onBattery: Bool) -> (milliampHours: Double?, millivolts: Double?, watts: Double?) {
+    private static func batteryGauge(onBattery: Bool) -> (milliampHours: Double?, millivolts: Double?, watts: Double?, energyWatts: Double?) {
         let service = smartBattery()
-        guard service != 0 else { return (nil, nil, nil) }
+        guard service != 0 else { return (nil, nil, nil, nil) }
         defer { IOObjectRelease(service) }
         // Signed: the current is negative while discharging (ioreg prints it as a huge unsigned number).
         func number(_ key: String) -> Int64? {
@@ -280,10 +283,13 @@ enum PowerScanner {
             .takeRetainedValue() as? [String: Any]
         let adapter = (telemetry?["SystemPowerIn"] as? NSNumber)?.int64Value
         let millivolts = number("Voltage")
+        let milliamps = number("Amperage")
         let watts = AppPowerTracker.wholeMacWatts(onBattery: onBattery, batteryMillivolts: millivolts,
-                                                  batteryMilliamps: number("Amperage"), adapterMilliwatts: adapter)
+                                                  batteryMilliamps: milliamps, adapterMilliwatts: adapter)
+        let energy = watts ?? AppPowerTracker.chargingMacWatts(onBattery: onBattery, batteryMillivolts: millivolts,
+                                                              batteryMilliamps: milliamps, adapterMilliwatts: adapter)
         let charge = number("AppleRawCurrentCapacity").flatMap { $0 > 0 ? Double($0) : nil }
-        return (onBattery ? charge : nil, millivolts.flatMap { $0 > 0 ? Double($0) : nil }, watts)
+        return (onBattery ? charge : nil, millivolts.flatMap { $0 > 0 ? Double($0) : nil }, watts, energy)
     }
 
     static func batteryCapacityWh() -> Double? {
@@ -355,6 +361,15 @@ struct AppPowerTracker {
         }
         guard let milliamps = batteryMilliamps, abs(milliamps) < 100 else { return nil }
         return adapterMilliwatts.flatMap(plausibleSystemWatts(milliwatts:))
+    }
+
+    /// While charging: the charger's input less the power going into the battery. Good enough to add
+    /// up energy over hours (it includes the charger's own losses inside the Mac), not to blame apps.
+    static func chargingMacWatts(onBattery: Bool, batteryMillivolts: Int64?, batteryMilliamps: Int64?,
+                                 adapterMilliwatts: Int64?) -> Double? {
+        guard !onBattery, let adapter = adapterMilliwatts, adapter > 0 else { return nil }
+        let charging = max(0, (batteryMilliamps ?? 0)) * max(0, (batteryMillivolts ?? 0)) / 1000
+        return plausibleSystemWatts(milliwatts: adapter - charging)
     }
 
     /// Energy per second of processor time, for the time of processes that came and went between two
@@ -785,8 +800,13 @@ final class AppPowerMonitor: ObservableObject {
     /// The steady 3-minute picture: what phones are told, whatever window is on show here.
     private(set) var steady = AppPowerSnapshot()
 
+    /// The whole Mac's energy since start-up, over the last 24 hours and the last 7 days.
+    @Published private(set) var energy = EnergySummary()
+    private let energyStore = EnergyStore()
+
     private var tracker = AppPowerTracker()
     private var timer: Timer?
+    private var interval: TimeInterval = 15
     private var watching = false
     private var lastSample = Date.distantPast
     private let queue = DispatchQueue(label: "batron.app-power", qos: .utility)
@@ -805,6 +825,7 @@ final class AppPowerMonitor: ObservableObject {
         watching = on
         schedule()
         if on {
+            energy = energyStore.summary()
             publish()
             sample(force: false)
         }
@@ -820,6 +841,7 @@ final class AppPowerMonitor: ObservableObject {
     private func schedule() {
         timer?.invalidate()
         let interval: TimeInterval = watching ? 5 : ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : 15
+        self.interval = interval
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
@@ -846,6 +868,10 @@ final class AppPowerMonitor: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.tracker.ingest(reading, selfID: self.selfID)
+                if let watts = reading.energyWatts {
+                    self.energyStore.add(watts: watts, now: reading.time, interval: self.interval)
+                }
+                if self.watching { self.energy = self.energyStore.summary() }
                 for message in self.tracker.takeRejections() { Diagnostics.log(message) }
                 self.publish()
             }
@@ -862,6 +888,10 @@ final class AppPowerMonitor: ObservableObject {
 
     /// Test and preview hook.
     func setSnapshot(_ value: AppPowerSnapshot) { snapshot = value; steady = value }
+    func setEnergy(_ value: EnergySummary) { energy = value }
+
+    /// Batrón is quitting: keep the last minute of counting.
+    func saveEnergy() { energyStore.save() }
 }
 
 extension AppPowerSnapshot {

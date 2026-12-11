@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Quitting gives the fans back to macOS.
     func applicationWillTerminate(_ notification: Notification) {
         store.fans.releaseForQuit()
+        store.appPower.saveEnergy()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

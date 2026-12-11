@@ -500,9 +500,45 @@ enum PowerSelfTest {
         check(KeyboardLight.level(for: 0) == .off && KeyboardLight.level(for: 0.0625) == .low && KeyboardLight.level(for: 1) == .high
               && KeyboardLight.level(for: 0.5) == .other && KeyboardLight.level(for: 0.125) == .other, "keyboard: what macOS reports is read back as the right level")
 
+        energyChecks()
+
         if live { runLive() }
         print(failures == 0 ? "\nall passed" : "\n\(failures) FAILED")
         return failures == 0 ? 0 : 1
+    }
+
+    /// The energy log: adding up, sleep not billed, a new start-up starting over, the rolling windows.
+    private static func energyChecks() {
+        let boot = t0.addingTimeInterval(-3600)
+        var log = EnergyLog()
+        for i in 0...240 { log.add(watts: 12, now: t0.addingTimeInterval(Double(i) * 15), boot: boot, interval: 15) }
+        // 240 steps of 15 s at 12 W = 1 h = 12 Wh, plus the first reading's own 15 s.
+        check(abs(log.bootWh - 12.05) < 0.01, "energy: 12 W for an hour is 12 Wh")
+        check(abs(log.summary(now: t0.addingTimeInterval(3600), boot: boot).dayWh - log.bootWh) < 1e-9, "energy: the last 24 h holds all of it")
+        let before = log.bootWh
+        log.add(watts: 12, now: t0.addingTimeInterval(3600 + 8 * 3600), boot: boot, interval: 15)   // after 8 h asleep
+        check(abs(log.bootWh - before - 12 * 15 / 3600.0) < 1e-9, "energy: a night asleep counts as one reading, not 8 hours")
+        log.add(watts: 999, now: t0.addingTimeInterval(9 * 3600 + 15), boot: boot, interval: 15)
+        check(log.bootPeakW == 12, "energy: an impossible reading is thrown away")
+        let later = t0.addingTimeInterval(2 * 86400)
+        log.add(watts: 10, now: later, boot: later.addingTimeInterval(-60), interval: 15)
+        let summary = log.summary(now: later, boot: later.addingTimeInterval(-60))
+        check(abs(summary.bootWh - 10 * 15 / 3600.0) < 1e-9, "energy: a new start-up starts its own count")
+        check(summary.dayWh < 0.05 && summary.weekWh > 12, "energy: two days on, the last 24 h drops the old hours and the week keeps them")
+        let weekOn = t0.addingTimeInterval(8 * 86400)
+        log.add(watts: 10, now: weekOn, boot: later.addingTimeInterval(-60), interval: 15)
+        check(log.slots.allSatisfy { $0.t >= Int64(weekOn.timeIntervalSince1970) - EnergyLog.keptSeconds }, "energy: slots older than a week are dropped")
+        let spark = log.summary(now: t0.addingTimeInterval(3600), boot: boot).spark
+        check(spark.count == 144, "energy: the graph has 144 ten-minute points")
+        check(AppPowerTracker.chargingMacWatts(onBattery: false, batteryMillivolts: 12_000, batteryMilliamps: 2_000, adapterMilliwatts: 40_000) == 16,
+              "energy: charging, the Mac's draw is the charger's 40 W less the battery's 24 W")
+        check(AppPowerTracker.chargingMacWatts(onBattery: true, batteryMillivolts: 12_000, batteryMilliamps: -1_000, adapterMilliwatts: 0) == nil,
+              "energy: on battery the charger estimate isn't used")
+        let data = try? JSONEncoder().encode(log)
+        let back = data.flatMap { try? JSONDecoder().decode(EnergyLog.self, from: $0) }
+        check(back?.bootWh == log.bootWh && back?.slots == log.slots, "energy: the log survives saving and loading")
+        check(EnergySummary.energyText(1234) == "1.23 kWh" && EnergySummary.energyText(312.4) == "312 Wh" && EnergySummary.energyText(4.567) == "4.57 Wh",
+              "energy: Wh and kWh read naturally")
     }
 
     private static func runLive() {
