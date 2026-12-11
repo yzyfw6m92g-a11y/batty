@@ -243,15 +243,20 @@ final class BatteryStore: ObservableObject {
         let name = String(report.deviceName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
         guard !report.deviceId.isEmpty, report.deviceId.count <= 64, !name.isEmpty,
               (0...100).contains(report.battery) else { return }
+        let reportedWatts = report.watts.flatMap { (0.05..<250).contains($0) ? $0 : nil }
+        // On the charger at 100% with nothing going in: full, not charging.
+        let full = DeviceBattery.isFull(charging: report.charging, percent: report.battery, watts: reportedWatts)
         var devices = [DeviceBattery(
             id: "phone:\(report.deviceId)",
             name: name,
             kind: report.kind == "tablet" ? .tablet : .phone,
             parts: [BatteryPart(label: "", percent: report.battery)],
-            isCharging: report.charging,
+            isCharging: report.charging && !full,
+            isPluggedIn: full,
+            note: full ? "Fully charged" : nil,
             updatedAt: date,
             // Going in while charging, the drain otherwise.
-            watts: report.watts.flatMap { (0.05..<250).contains($0) ? $0 : nil }
+            watts: full ? nil : reportedWatts
         )]
         for accessory in (report.accessories ?? []).prefix(12)
         where (0...100).contains(accessory.battery) && !accessory.name.isEmpty {

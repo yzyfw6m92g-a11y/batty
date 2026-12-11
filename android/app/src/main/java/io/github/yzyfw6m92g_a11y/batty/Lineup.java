@@ -72,16 +72,21 @@ final class Lineup {
             this.name = name;
             this.kind = kind;
             this.percent = percent;
-            this.charging = charging;
+            // Android calls a full battery on the charger "charging": at 100% with next to nothing
+            // going in, it's full, and says so.
+            boolean full = charging && percent >= 100 && watts < FULL_TRICKLE_WATTS;
+            this.charging = charging && !full;
             this.stale = stale;
             this.seenAt = seenAt;
-            this.detail = detail;
+            this.detail = full ? "Fully charged" : detail;
             this.where = where;
             this.self = self;
             this.bluetooth = bluetooth;
             this.hidden = hidden;
-            this.watts = watts;
+            this.watts = full ? 0 : watts;
         }
+
+        static final double FULL_TRICKLE_WATTS = 0.5;
 
         /** "18 W" while charging with a fresh reading, otherwise null. */
         String chargingWatts() {

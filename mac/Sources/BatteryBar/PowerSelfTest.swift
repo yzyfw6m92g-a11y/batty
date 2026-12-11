@@ -546,6 +546,11 @@ enum PowerSelfTest {
               && KeyboardLight.level(for: 0.5) == .other && KeyboardLight.level(for: 0.125) == .other, "keyboard: what macOS reports is read back as the right level")
 
         energyChecks()
+        check(DeviceBattery.isFull(charging: true, percent: 100, watts: nil) && DeviceBattery.isFull(charging: true, percent: 100, watts: 0.2),
+              "phones: 100% on the charger with nothing going in is full, not charging")
+        check(!DeviceBattery.isFull(charging: true, percent: 100, watts: 4) && !DeviceBattery.isFull(charging: true, percent: 99, watts: 0)
+              && !DeviceBattery.isFull(charging: false, percent: 100, watts: nil),
+              "phones: still topping up at 100%, at 99%, or off the charger is not 'full'")
         let constant = FanButton.readout(choice: .constant, rpm: 2120, sensor: .enclosure, reading: 50)
         check(constant == FanButton.Readout(symbol: "fan.fill", value: "2100", unit: "rpm"), "fan button: a constant speed is a fan, the speed and 'rpm'")
         let hot = FanButton.readout(choice: .sensor, rpm: 2100, sensor: .processor, reading: 103.6)

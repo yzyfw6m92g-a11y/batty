@@ -70,6 +70,13 @@ struct DeviceBattery: Identifiable, Hashable, Codable {
         return Self.wattsText(watts)
     }
 
+    /// Android counts a full battery on the charger as "charging". At 100% with next to nothing
+    /// going in it's full, and should say so instead of "Charging".
+    static let fullTrickleWatts = 0.5
+    static func isFull(charging: Bool, percent: Int, watts: Double?) -> Bool {
+        charging && percent >= 100 && (watts ?? 0) < fullTrickleWatts
+    }
+
     static func wattsText(_ watts: Double) -> String {
         watts >= 10 ? "\(Int(watts.rounded())) W" : String(format: "%.1f W", watts)
     }
@@ -159,7 +166,19 @@ struct PhoneSnapshot: Identifiable, Codable, Hashable {
 
     static func loadAll() -> [PhoneSnapshot] {
         guard let data = UserDefaults.standard.data(forKey: storageKey),
-              let phones = try? JSONDecoder().decode([PhoneSnapshot].self, from: data) else { return [] }
+              var phones = try? JSONDecoder().decode([PhoneSnapshot].self, from: data) else { return [] }
+        // Saved before "full" was told apart from "charging": apply the same rule as a new report.
+        for p in phones.indices {
+            for d in phones[p].devices.indices {
+                let device = phones[p].devices[d]
+                guard device.kind == .phone || device.kind == .tablet,
+                      DeviceBattery.isFull(charging: device.isCharging, percent: device.primaryPercent ?? 0, watts: device.watts) else { continue }
+                phones[p].devices[d].isCharging = false
+                phones[p].devices[d].isPluggedIn = true
+                phones[p].devices[d].note = "Fully charged"
+                phones[p].devices[d].watts = nil
+            }
+        }
         return phones
     }
 
