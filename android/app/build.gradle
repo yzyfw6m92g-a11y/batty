@@ -10,7 +10,7 @@ android {
         applicationId 'io.github.yzyfw6m92g_a11y.batty'
         minSdk 31
         targetSdk 36
-        versionCode 13
+        versionCode 14
         versionName '2.3.2'
     }
 

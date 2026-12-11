@@ -357,7 +357,8 @@ struct MacHeroCard: View {
     private var content: some View {
         let percent = device.primaryPercent ?? 0
         let numberColor: Color = lowPowerMode ? Theme.lowPower : device.isLow ? Theme.low : Theme.textPrimary
-        let barColor: Color = lowPowerMode ? Theme.lowPower : Theme.barColor(for: device)
+        // A full battery's blue wins over Low Power's yellow.
+        let barColor: Color = lowPowerMode && percent < 100 ? Theme.lowPower : Theme.barColor(for: device)
 
         return VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top) {

@@ -9,7 +9,7 @@
     --bg: #0A0A0B; --card: #151516; --card-hover: #1B1B1D; --border: rgba(255,255,255,.06);
     --glyph: #222224; --track: rgba(255,255,255,.09);
     --text: #F4F4F0; --text2: #8E8E93; --text3: #58585C;
-    --low: #FF453A; --charging: #32D74B; --stale: #FFD60A;
+    --low: #FF453A; --charging: #32D74B; --stale: #FFD60A; --full-charger: #6AD0FF; --full-battery: #2459C8;
   }
   * { box-sizing: border-box; margin: 0; }
   html, body { background: var(--bg); color: var(--text); overflow: hidden; }
@@ -92,7 +92,7 @@
   .bar { height: 3px; border-radius: 2px; background: var(--track); overflow: hidden; }
   .hero .bar { height: 5px; border-radius: 3px; }
   .bar i { display: block; height: 100%; border-radius: inherit; background: var(--text); }
-  .bar i.charging { background: var(--charging); } .bar i.low { background: var(--low); } .bar i.stale { background: var(--text3); }
+  .bar i.charging { background: var(--charging); } .bar i.full-charger { background: var(--full-charger); } .bar i.full-battery { background: var(--full-battery); } .bar i.low { background: var(--low); } .bar i.stale { background: var(--text3); }
   .n.low { color: var(--low); } .n.stale { color: var(--text2); }
 
   .awake { padding: 12px; display: flex; flex-direction: column; gap: 12px; }
@@ -229,9 +229,10 @@ function nameHTML(d) {
 function barHTML(percent, cls) { return `<div class="bar"><i class="${cls}" style="width:${Math.max(2, Math.min(100, percent))}%"></i></div>`; }
 
 function rowHTML(d, list, stale) {
-  const cls = d.charging && !stale ? "charging" : stale ? "stale" : d.low ? "low" : "";
+  const cls = stale ? "stale" : d.full ? "full-" + d.full : d.charging ? "charging" : d.low ? "low" : "";
   let sub = "";
   if (editing && d.hidden) sub = `<span class="sub">Hidden</span>`;
+  else if (d.full === "charger" && !d.charging) sub = `<span class="sub">Fully charged</span>`;
   else if (d.charging) sub = `<span class="sub ${stale ? "" : "charging"}">Charging${d.watts ? " · " + esc(d.watts) : ""}</span>`;
   const lead = editing
     ? `<button class="glyph eye" data-reported="${esc(d.reported)}" data-hidden="${d.hidden}" title="${d.hidden ? "Show" : "Hide"} ${esc(d.name)}">${svg(d.hidden ? "eyeOff" : "eye")}</button>`
@@ -270,7 +271,7 @@ function draw() {
   h += `<div class="card hero"><div class="top"><div>${nameHTML(c)}<span class="note">${esc(c.note)}</span></div>
         ${c.energySaver ? '<span class="saver">Energy saver</span>' : ""}</div>`;
   if (c.hasBattery) {
-    const cls = c.charging ? "charging" : c.low ? "low" : "";
+    const cls = c.full ? "full-" + c.full : c.charging ? "charging" : c.low ? "low" : "";
     h += `<div class="big"><span class="n ${c.low ? "low" : ""}">${c.percent}</span><span class="p">%</span><span class="fill"></span>
           ${c.watts ? `<span class="w">${esc(c.watts)}${svg("bolt")}</span>` : c.charging ? `<span class="w">${svg("bolt")}</span>` : ""}</div>
           ${barHTML(c.percent, cls).replace('class="bar"', 'class="bar" style="height:5px"')}`;

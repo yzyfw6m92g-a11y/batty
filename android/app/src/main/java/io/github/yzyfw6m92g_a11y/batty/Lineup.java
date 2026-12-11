@@ -101,6 +101,15 @@ final class Lineup {
         boolean renamed() { return !name.equals(original); }
 
         boolean low() { return percent <= 20 && !charging; }
+
+        /** Full and still on the charger (charging, or "Fully charged" from the Mac). */
+        boolean fullOnCharger() { return percent >= 100 && (charging || "Fully charged".equals(detail)); }
+
+        /** Full and off the charger. */
+        boolean fullOnBattery() { return percent >= 100 && !fullOnCharger(); }
+
+        static final int FULL_ON_CHARGER = 0xFF6AD0FF;
+        static final int FULL_ON_BATTERY = 0xFF2459C8;
     }
 
     static final class Lists {

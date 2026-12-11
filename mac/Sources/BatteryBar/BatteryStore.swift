@@ -371,6 +371,15 @@ final class BatteryStore: ObservableObject {
             DeviceBattery(id: "a2", name: "MX Anywhere 2S", kind: .mouse, parts: [BatteryPart(label: "", percent: 14)]),
             DeviceBattery(id: "a3", name: "WH-1000XM5", kind: .headphones, parts: [BatteryPart(label: "", percent: 90)]),
         ]
+        if CommandLine.arguments.contains("--full") {
+            // Previews of a full battery: the Mac on its charger (sky blue), the trackpad off one (deep blue).
+            store.mac?.parts = [BatteryPart(label: "", percent: 100)]
+            store.mac?.isCharging = false
+            store.mac?.isPluggedIn = true
+            store.mac?.note = "Fully charged"
+            store.mac?.watts = nil
+            store.macAccessories[0].parts = [BatteryPart(label: "", percent: 100)]
+        }
         store.lastRefresh = now
         store.lowPowerMode = lowPower
         store.appPower.setSnapshot(.sample(heavy: heavy))

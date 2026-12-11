@@ -476,7 +476,8 @@ public class BatteryWidget extends AppWidgetProvider {
 
     private static void bar(RemoteViews views, Lineup.Entry item) {
         views.setProgressBar(R.id.bar, 100, Math.max(item.percent, 2), false);
-        int color = item.charging ? CHARGING : item.low() ? LOW : BAR;
+        int color = item.fullOnCharger() ? Lineup.Entry.FULL_ON_CHARGER : item.fullOnBattery() ? Lineup.Entry.FULL_ON_BATTERY
+                : item.charging ? CHARGING : item.low() ? LOW : BAR;
         views.setColorStateList(R.id.bar, "setProgressTintList", ColorStateList.valueOf(color));
     }
 }

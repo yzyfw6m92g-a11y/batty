@@ -1056,6 +1056,8 @@ public class MainActivity extends Activity {
 
     private int barColor(Lineup.Entry entry) {
         if (entry.stale) return TEXT3;
+        if (entry.fullOnCharger()) return Lineup.Entry.FULL_ON_CHARGER;
+        if (entry.fullOnBattery()) return Lineup.Entry.FULL_ON_BATTERY;
         return entry.charging ? CHARGING : entry.low() ? LOW : TEXT;
     }
 

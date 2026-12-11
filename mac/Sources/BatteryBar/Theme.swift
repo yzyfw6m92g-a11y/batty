@@ -17,8 +17,12 @@ enum Theme {
     static let stale = Color(hex: 0xFFD60A)
     static let lowPower = Color(hex: 0xFFD60A)            // same yellow macOS/iOS use
     static let cardHover = Color(hex: 0x1B1B1D)
+    /// A full battery: crisp sky blue while it sits on the charger, deep blue once it's off it.
+    static let fullOnCharger = Color(hex: 0x6AD0FF)
+    static let fullOnBattery = Color(hex: 0x2459C8)
 
     static func barColor(for device: DeviceBattery) -> Color {
+        if (device.primaryPercent ?? 0) >= 100 { return device.isCharging || device.isPluggedIn ? fullOnCharger : fullOnBattery }
         if device.isCharging { return charging }
         if device.isLow { return low }
         return textPrimary

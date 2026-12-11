@@ -184,6 +184,7 @@ type uiDevice struct {
 	Percent  int     `json:"percent"`
 	Charging bool    `json:"charging"`
 	Low      bool    `json:"low"`
+	Full     string  `json:"full"` // "charger" (100% on the charger), "battery" (100% off it) or ""
 	Hidden   bool    `json:"hidden"`
 	Renamed  bool    `json:"renamed"`
 	Watts    *string `json:"watts"`
@@ -208,6 +209,7 @@ type uiComputer struct {
 	Charging    bool    `json:"charging"`
 	PluggedIn   bool    `json:"pluggedIn"`
 	Low         bool    `json:"low"`
+	Full        string  `json:"full"`
 	Note        string  `json:"note"`
 	Watts       *string `json:"watts"`
 	EnergySaver bool    `json:"energySaver"`
@@ -241,12 +243,31 @@ func wattsText(w float64) *string {
 	return &t
 }
 
+const fullTrickleWatts = 0.5
+
+// fullState colours a full battery's bar: sky blue on the charger, deep blue off it.
+func fullState(percent int, onCharger bool) string {
+	switch {
+	case percent < 100:
+		return ""
+	case onCharger:
+		return "charger"
+	default:
+		return "battery"
+	}
+}
+
 func (s *Store) uiDevice(d Device, stale bool) uiDevice {
 	u := uiDevice{
 		Key: keyOf(d.Name), Name: s.custom.displayName(d.Name), Reported: d.Name, Kind: d.Kind,
 		Percent: d.Percent, Charging: d.Charging, Low: d.Percent <= 20 && !d.Charging,
 		Hidden: s.custom.isHidden(d.Name),
 	}
+	// Android calls a full battery on the charger "charging": with next to nothing going in, it's full.
+	if d.Percent >= 100 && d.Charging && d.Watts < fullTrickleWatts {
+		u.Charging = false
+	}
+	u.Full = fullState(d.Percent, d.Charging)
 	u.Renamed = u.Name != d.Name
 	if d.Charging && !stale {
 		u.Watts = wattsText(d.Watts)
@@ -270,6 +291,7 @@ func (s *Store) UIState() uiState {
 			Key: keyOf(name), Name: s.custom.displayName(name), Reported: name,
 			HasBattery: c.HasBattery, Percent: c.Percent, Charging: c.Charging, PluggedIn: c.PluggedIn,
 			Low: c.HasBattery && c.Percent <= 20 && !c.Charging, Note: computerNote(c), EnergySaver: c.EnergySaver,
+			Full: fullState(c.Percent, c.Charging || c.PluggedIn),
 		},
 		Awake:       s.awake.State(),
 		Collapsed:   s.custom.Collapsed,

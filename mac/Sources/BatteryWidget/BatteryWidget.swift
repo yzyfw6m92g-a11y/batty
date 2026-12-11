@@ -14,6 +14,8 @@ private struct WireDevice: Codable {
     let percent: Int
     let charging: Bool
     let watts: Double?
+    /// The Mac's note, e.g. "Fully charged" for a full battery still on the charger.
+    let detail: String?
 }
 
 private struct WirePhone: Codable {
@@ -43,6 +45,8 @@ struct Row: Identifiable, Hashable, Codable {
     let stale: Bool
     /// Watts going into its battery (fresh and charging only).
     var watts: Double? = nil
+    /// On the charger without charging (full). Optional: rows saved by older versions lack it.
+    var pluggedIn: Bool? = nil
 
     var isLow: Bool { percent <= 20 && !charging }
 
@@ -144,7 +148,8 @@ enum Source {
             // Hidden in the panel: not on the desktop either (the Mac's own card can't be hidden).
             if d.kind != "mac" && hidden.contains(key(d.name)) { return }
             rows.append(Row(id: rows.count, name: labels[key(d.name)] ?? shortName(d.name), kind: d.kind,
-                            percent: d.percent, charging: d.charging, stale: stale, watts: d.watts))
+                            percent: d.percent, charging: d.charging, stale: stale, watts: d.watts,
+                            pluggedIn: d.detail == "Fully charged"))
         }
         // The Mac, then its Bluetooth accessories, then each phone/tablet with its own.
         status.devices.filter { $0.kind == "mac" }.forEach { add($0, stale: false) }
@@ -167,7 +172,8 @@ enum Source {
                   let current = d[kIOPSCurrentCapacityKey] as? Int,
                   let max = d[kIOPSMaxCapacityKey] as? Int, max > 0 else { continue }
             return Row(id: 0, name: Host.current().localizedName ?? "Mac", kind: "mac",
-                       percent: current * 100 / max, charging: d[kIOPSIsChargingKey] as? Bool ?? false, stale: false)
+                       percent: current * 100 / max, charging: d[kIOPSIsChargingKey] as? Bool ?? false, stale: false,
+                       pluggedIn: d[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue)
         }
         return nil
     }
@@ -215,6 +221,9 @@ private enum Palette {
     static let track = Color(red: 0x22 / 255, green: 0x22 / 255, blue: 0x24 / 255)
     static let low = Color(red: 1, green: 0x45 / 255, blue: 0x3A / 255)
     static let charging = Color(red: 0x32 / 255, green: 0xD7 / 255, blue: 0x4B / 255)
+    /// A full battery: sky blue on the charger, deep blue off it (as in the app).
+    static let fullOnCharger = Color(red: 0x6A / 255, green: 0xD0 / 255, blue: 1)
+    static let fullOnBattery = Color(red: 0x24 / 255, green: 0x59 / 255, blue: 0xC8 / 255)
 }
 
 /// Full colour is Batron's own dark card. In the tinted and clear styles (Liquid Glass, and the
@@ -252,12 +261,17 @@ private struct LevelBar: View {
                 } else {
                     Capsule().fill(Palette.track)
                     Capsule()
-                        .fill(row.charging ? Palette.charging : row.isLow ? Palette.low : Palette.text)
+                        .fill(barColor)
                         .frame(width: level)
                 }
             }
         }
         .frame(height: h)
+    }
+
+    private var barColor: Color {
+        if row.percent >= 100 { return row.charging || row.pluggedIn == true ? Palette.fullOnCharger : Palette.fullOnBattery }
+        return row.charging ? Palette.charging : row.isLow ? Palette.low : Palette.text
     }
 }
 
