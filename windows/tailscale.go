@@ -90,4 +90,3 @@ func tailscaleCandidates() []string {
 	}
 	return []string{"/Applications/Tailscale.app/Contents/MacOS/Tailscale", "tailscale"}
 }
-
