@@ -72,13 +72,13 @@ func findMacBattery(last *macBattery) *macBattery {
 	}
 	resolver, err := zeroconf.NewResolver(nil)
 	if err != nil {
-		return nil
+		return macOverTailscale(nil)
 	}
 	entries := make(chan *zeroconf.ServiceEntry, 16)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	if resolver.Browse(ctx, serviceType, "local.", entries) != nil {
-		return nil
+		return macOverTailscale(nil)
 	}
 	own := lanIPv4()
 	var (
@@ -116,9 +116,26 @@ func findMacBattery(last *macBattery) *macBattery {
 			}
 		case <-ctx.Done():
 			wg.Wait()
+			if found == nil {
+				found = macOverTailscale(tried)
+			}
 			return found
 		}
 	}
+}
+
+// macOverTailscale asks every online Mac on the tailnet, for when mDNS found nothing.
+func macOverTailscale(tried map[string]bool) *macBattery {
+	for _, ip := range tailscaleMacs() {
+		addr := net.JoinHostPort(ip, strconv.Itoa(defaultPort))
+		if tried[addr] {
+			continue
+		}
+		if m := macFrom(addr); m != nil {
+			return m
+		}
+	}
+	return nil
 }
 
 // macLoop keeps the Mac's battery fresh: once a minute, sooner after the panel opens.
