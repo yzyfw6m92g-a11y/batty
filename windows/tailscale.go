@@ -37,17 +37,8 @@ func tailscaleIPv4() string {
 	return ""
 }
 
-func tailscaleCandidates() []string {
-	if runtime.GOOS == "windows" {
-		return []string{os.Getenv("ProgramFiles") + `\Tailscale\tailscale.exe`, "tailscale"}
-	}
-	return []string{"/Applications/Tailscale.app/Contents/MacOS/Tailscale", "tailscale"}
-}
-
-// tailscaleMacs lists the Tailscale addresses of the Macs on this tailnet that are online.
-// The Mac's Batrón answers there even when mDNS can't reach it (a Wi-Fi network Windows
-// treats as Public blocks the discovery replies, and the Mac may not answer on the LAN).
-func tailscaleMacs() []string {
+// tailscaleMacPeers lists the Tailscale addresses of the online macOS machines on the tailnet.
+func tailscaleMacPeers() []string {
 	for _, exe := range tailscaleCandidates() {
 		if exe != "tailscale" {
 			if _, err := os.Stat(exe); err != nil {
@@ -62,28 +53,41 @@ func tailscaleMacs() []string {
 		if err != nil {
 			continue
 		}
-		var st struct {
-			Peer map[string]struct {
-				OS           string   `json:"OS"`
-				Online       bool     `json:"Online"`
-				TailscaleIPs []string `json:"TailscaleIPs"`
-			} `json:"Peer"`
-		}
-		if json.Unmarshal(out, &st) != nil {
-			continue
-		}
-		var ips []string
-		for _, p := range st.Peer {
-			if !p.Online || !strings.EqualFold(p.OS, "macOS") {
-				continue
-			}
-			for _, s := range p.TailscaleIPs {
-				if ip := net.ParseIP(s); ip != nil && ip.To4() != nil {
-					ips = append(ips, ip.String())
-				}
-			}
-		}
-		return ips
+		return macPeersFrom(out)
 	}
 	return nil
 }
+
+func macPeersFrom(statusJSON []byte) []string {
+	var st struct {
+		Peer map[string]struct {
+			OS           string   `json:"OS"`
+			Online       bool     `json:"Online"`
+			TailscaleIPs []string `json:"TailscaleIPs"`
+		} `json:"Peer"`
+	}
+	if json.Unmarshal(statusJSON, &st) != nil {
+		return nil
+	}
+	var ips []string
+	for _, p := range st.Peer {
+		if !strings.EqualFold(p.OS, "macOS") || !p.Online {
+			continue
+		}
+		for _, ip := range p.TailscaleIPs {
+			if v := net.ParseIP(ip); v != nil && v.To4() != nil && isTailscale(v) {
+				ips = append(ips, ip)
+				break
+			}
+		}
+	}
+	return ips
+}
+
+func tailscaleCandidates() []string {
+	if runtime.GOOS == "windows" {
+		return []string{os.Getenv("ProgramFiles") + `\Tailscale\tailscale.exe`, "tailscale"}
+	}
+	return []string{"/Applications/Tailscale.app/Contents/MacOS/Tailscale", "tailscale"}
+}
+

@@ -145,3 +145,13 @@ func TestPinRemembered(t *testing.T) {
 		t.Fatal("pin not remembered")
 	}
 }
+
+func TestMacPeersFrom(t *testing.T) {
+	status := []byte(`{"Peer":{"a":{"OS":"macOS","Online":true,"TailscaleIPs":["100.91.1.2","fd7a::1"]},
+		"b":{"OS":"windows","Online":true,"TailscaleIPs":["100.91.1.3"]},
+		"c":{"OS":"macOS","Online":false,"TailscaleIPs":["100.91.1.4"]}}}`)
+	got := macPeersFrom(status)
+	if len(got) != 1 || got[0] != "100.91.1.2" {
+		t.Fatalf("want only the online Mac's IPv4, got %v", got)
+	}
+}

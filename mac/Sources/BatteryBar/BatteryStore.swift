@@ -124,6 +124,7 @@ final class BatteryStore: ObservableObject {
 
         let system = await Task.detached(priority: .userInitiated) {
             SystemBattery.ioRegistryDevices() + SystemBattery.bluetoothProfilerDevices()
+                + [RazerMouse.device()].compactMap { $0 }   // only at the CalDigit dock
         }.value
 
         let ip = Tailscale.ipv4()
