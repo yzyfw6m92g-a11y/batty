@@ -109,10 +109,14 @@ func readExtras() (watts float64, accessories []Device) {
 	defer cancel()
 	out, err := hiddenCommand(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
 		"-Command", extrasScript).Output()
-	if err != nil {
-		return 0, nil
+	if err == nil {
+		watts, accessories = parseExtras(out)
 	}
-	return parseExtras(out)
+	// A Razer mouse on its dongle isn't a Bluetooth device, so Windows keeps no level for it.
+	if m := readRazer(); m != nil {
+		accessories = append(accessories, *m)
+	}
+	return watts, accessories
 }
 
 func parseExtras(out []byte) (float64, []Device) {
