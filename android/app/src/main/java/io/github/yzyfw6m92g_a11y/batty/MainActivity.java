@@ -72,7 +72,7 @@ public class MainActivity extends Activity {
     /** Tablet/unfolded layout: batteries on the left, Bluetooth and settings on the right. */
     private boolean wide;
     private TextView status;
-    /** "Batron 1.4 is ready · Tap to install" (Updater). */
+    /** "Batrón 2.3.5 is ready · Tap to install" (Updater). */
     private TextView update;
     /** Back-to-leave-edit-mode callback (an OnBackInvokedCallback; Object so API 31–32 never load it). */
     private Object exitEdit;

@@ -61,7 +61,7 @@ if [ "$MODE" = "--dmg" ]; then
     cp -R "$APP" "$STAGE/"
     ln -s /Applications "$STAGE/Applications"
     rm -f Batron.dmg
-    hdiutil create -volname "Batron" -srcfolder "$STAGE" -ov -format UDZO -fs HFS+ Batron.dmg >/dev/null
+    hdiutil create -volname "Batrón" -srcfolder "$STAGE" -ov -format UDZO -fs HFS+ Batron.dmg >/dev/null
     rm -rf "$STAGE"
     echo "Built $(pwd)/Batron.dmg"
 elif [ "$MODE" = "--install" ]; then

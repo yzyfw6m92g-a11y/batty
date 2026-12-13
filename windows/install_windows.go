@@ -28,6 +28,11 @@ func installDir() string   { return filepath.Join(os.Getenv("LOCALAPPDATA"), "Pr
 func installedExe() string { return filepath.Join(installDir(), "Batron.exe") }
 func dataDir() string      { return filepath.Join(os.Getenv("APPDATA"), "Batron") }
 func shortcutPath() string {
+	return filepath.Join(os.Getenv("APPDATA"), `Microsoft\Windows\Start Menu\Programs\Batrón.lnk`)
+}
+
+// oldShortcutPath is the Start menu entry from before 2.3.5, named without the accent.
+func oldShortcutPath() string {
 	return filepath.Join(os.Getenv("APPDATA"), `Microsoft\Windows\Start Menu\Programs\Batron.lnk`)
 }
 
@@ -158,6 +163,7 @@ func registerInstall() {
 		}
 		k.Close()
 	}
+	_ = os.Remove(oldShortcutPath())
 	createShortcut(shortcutPath(), installedExe())
 }
 
@@ -196,6 +202,7 @@ func uninstall() {
 	_ = setAutostartPath(false, "")
 	_ = registry.DeleteKey(registry.CURRENT_USER, uninstallKey)
 	_ = os.Remove(shortcutPath())
+	_ = os.Remove(oldShortcutPath())
 	_ = os.RemoveAll(dataDir())
 	cmd := exec.Command("cmd.exe", "/c", "ping -n 3 127.0.0.1 >nul & rmdir /s /q \""+installDir()+"\"")
 	cmd.SysProcAttr = hiddenAttr()
